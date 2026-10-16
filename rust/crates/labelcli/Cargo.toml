@@ -1,0 +1,8 @@
+[package]
+name = "labelcli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+labelcore = { path = "../labelcore" }
