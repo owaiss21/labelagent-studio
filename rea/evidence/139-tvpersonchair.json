@@ -1,0 +1,301 @@
+{
+  "version": "4.1.3",
+  "flags": {},
+  "checked": false,
+  "shapes": [
+    {
+      "label": "tv",
+      "score": 0.8075845241546631,
+      "points": [
+        [
+          6.0,
+          165.0
+        ],
+        [
+          154.0,
+          165.0
+        ],
+        [
+          154.0,
+          272.0
+        ],
+        [
+          6.0,
+          272.0
+        ]
+      ],
+      "group_id": null,
+      "description": null,
+      "difficult": false,
+      "shape_type": "rectangle",
+      "flags": null,
+      "attributes": {},
+      "kie_linking": []
+    },
+    {
+      "label": "person",
+      "score": 0.827057421207428,
+      "points": [
+        [
+          408.0,
+          158.0
+        ],
+        [
+          465.0,
+          158.0
+        ],
+        [
+          465.0,
+          295.0
+        ],
+        [
+          408.0,
+          295.0
+        ]
+      ],
+      "group_id": null,
+      "description": null,
+      "difficult": false,
+      "shape_type": "rectangle",
+      "flags": null,
+      "attributes": {},
+      "kie_linking": []
+    },
+    {
+      "label": "chair",
+      "score": 0.3603378236293793,
+      "points": [
+        [
+          361.0,
+          219.0
+        ],
+        [
+          415.0,
+          219.0
+        ],
+        [
+          415.0,
+          318.0
+        ],
+        [
+          361.0,
+          318.0
+        ]
+      ],
+      "group_id": null,
+      "description": null,
+      "difficult": false,
+      "shape_type": "rectangle",
+      "flags": null,
+      "attributes": {},
+      "kie_linking": []
+    },
+    {
+      "label": "person",
+      "score": 0.5540326237678528,
+      "points": [
+        [
+          385.0,
+          172.0
+        ],
+        [
+          400.0,
+          172.0
+        ],
+        [
+          400.0,
+          206.0
+        ],
+        [
+          385.0,
+          206.0
+        ]
+      ],
+      "group_id": null,
+      "description": null,
+      "difficult": false,
+      "shape_type": "rectangle",
+      "flags": null,
+      "attributes": {},
+      "kie_linking": []
+    },
+    {
+      "label": "chair",
+      "score": 0.4020814001560211,
+      "points": [
+        [
+          291.0,
+          218.0
+        ],
+        [
+          349.0,
+          218.0
+        ],
+        [
+          349.0,
+          318.0
+        ],
+        [
+          291.0,
+          318.0
+        ]
+      ],
+      "group_id": null,
+      "description": null,
+      "difficult": false,
+      "shape_type": "rectangle",
+      "flags": null,
+      "attributes": {},
+      "kie_linking": []
+    },
+    {
+      "label": "chair",
+      "score": 0.3021388053894043,
+      "points": [
+        [
+          403.0,
+          220.0
+        ],
+        [
+          442.0,
+          220.0
+        ],
+        [
+          442.0,
+          304.0
+        ],
+        [
+          403.0,
+          304.0
+        ]
+      ],
+      "group_id": null,
+      "description": null,
+      "difficult": false,
+      "shape_type": "rectangle",
+      "flags": null,
+      "attributes": {},
+      "kie_linking": []
+    },
+    {
+      "label": "tv",
+      "score": 0.40339621901512146,
+      "points": [
+        [
+          557.0,
+          208.0
+        ],
+        [
+          639.0,
+          208.0
+        ],
+        [
+          639.0,
+          288.0
+        ],
+        [
+          557.0,
+          288.0
+        ]
+      ],
+      "group_id": null,
+      "description": null,
+      "difficult": false,
+      "shape_type": "rectangle",
+      "flags": null,
+      "attributes": {},
+      "kie_linking": []
+    },
+    {
+      "label": "chair",
+      "score": 0.35804733633995056,
+      "points": [
+        [
+          374.0,
+          219.0
+        ],
+        [
+          442.0,
+          219.0
+        ],
+        [
+          442.0,
+          308.0
+        ],
+        [
+          374.0,
+          308.0
+        ]
+      ],
+      "group_id": null,
+      "description": null,
+      "difficult": false,
+      "shape_type": "rectangle",
+      "flags": null,
+      "attributes": {},
+      "kie_linking": []
+    },
+    {
+      "label": "chair",
+      "score": 0.34897536039352417,
+      "points": [
+        [
+          302.0,
+          217.0
+        ],
+        [
+          352.0,
+          217.0
+        ],
+        [
+          352.0,
+          305.0
+        ],
+        [
+          302.0,
+          305.0
+        ]
+      ],
+      "group_id": null,
+      "description": null,
+      "difficult": false,
+      "shape_type": "rectangle",
+      "flags": null,
+      "attributes": {},
+      "kie_linking": []
+    },
+    {
+      "label": "chair",
+      "score": 0.33544453978538513,
+      "points": [
+        [
+          343.0,
+          219.0
+        ],
+        [
+          415.0,
+          219.0
+        ],
+        [
+          415.0,
+          318.0
+        ],
+        [
+          343.0,
+          318.0
+        ]
+      ],
+      "group_id": null,
+      "description": null,
+      "difficult": false,
+      "shape_type": "rectangle",
+      "flags": null,
+      "attributes": {},
+      "kie_linking": []
+    }
+  ],
+  "imagePath": "000000000139.jpg",
+  "imageData": null,
+  "imageHeight": 426,
+  "imageWidth": 640
+}
