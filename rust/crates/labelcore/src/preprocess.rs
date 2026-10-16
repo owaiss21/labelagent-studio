@@ -14,6 +14,19 @@ pub struct Rgb8 {
 }
 
 pub fn decode(path: &Path) -> Result<Rgb8> {
+    // JPEG via libjpeg-turbo (mozjpeg) so pixels match OpenCV's decoder; other formats via `image`.
+    let ext = path.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).unwrap_or_default();
+    if ext == "jpg" || ext == "jpeg" {
+        let mut d = mozjpeg::Decompress::new_path(path)?.rgb()?;
+        let (w, h) = (d.width(), d.height());
+        let px: Vec<[u8; 3]> = d.read_scanlines()?;
+        d.finish()?;
+        let mut data = Vec::with_capacity(w * h * 3);
+        for p in px {
+            data.extend_from_slice(&p);
+        }
+        return Ok(Rgb8 { w, h, data });
+    }
     let img = image::open(path)?.to_rgb8();
     let (w, h) = img.dimensions();
     Ok(Rgb8 { w: w as usize, h: h as usize, data: img.into_raw() })
