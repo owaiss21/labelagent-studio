@@ -31,3 +31,8 @@ Implemented in Rust (`labelcore::export`): YOLO HBB/Seg and COCO detection/segme
 
 ## Not yet observed
 YOLO Seg/OBB/Pose, COCO Segmentation/Keypoints, VOC, DOTA, MASK output; "Save with images" / "Skip empty labels" effects.
+
+## Verified (Rust vs the app, same annotations)
+`labelcli export-app` re-exported the four app-format annotation files with `labelcore::export`; `rea/reconstruction/check_export.py` compared against the files the real app wrote:
+- **YOLO HBB: 4 / 4 files byte-identical** (including the negative-edge clamp and 6-decimal formatting).
+- **COCO detection: `categories`, `images`, `annotations` identical**; `info`/`licenses` intentionally differ (ours names our own tool, no copied project strings).
