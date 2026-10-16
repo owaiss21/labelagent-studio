@@ -14,19 +14,21 @@ pub struct Detection {
     pub bbox: [f32; 4],
 }
 
+/// One ONNX Runtime environment per process; libonnxruntime is located through ORT_DYLIB_PATH (load-dynamic).
+pub fn runtime() -> Result<Environment> {
+    Ok(ort::init().with_telemetry(false).build()?)
+}
+
 pub struct Detector {
-    _env: Environment,
     session: Session,
     tok: Tokenizer,
 }
 
 impl Detector {
-    pub fn new(model: &Path, tokenizer_json: &Path) -> Result<Self> {
-        // libonnxruntime is located through ORT_DYLIB_PATH (load-dynamic).
-        let env = ort::init().with_telemetry(false).build()?;
-        let session = Session::builder(&env)?.commit_from_file(model)?;
+    pub fn new(env: &Environment, model: &Path, tokenizer_json: &Path) -> Result<Self> {
+        let session = Session::builder(env)?.commit_from_file(model)?;
         let tok = Tokenizer::from_file(tokenizer_json).map_err(|e| anyhow!("{e}"))?;
-        Ok(Self { _env: env, session, tok })
+        Ok(Self { session, tok })
     }
 
     pub fn detect(&mut self, image: &Path, prompt: &str, threshold: f32) -> Result<Vec<Detection>> {
