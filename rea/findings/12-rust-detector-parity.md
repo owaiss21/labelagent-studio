@@ -22,3 +22,14 @@ Pure-Rust pipeline except the inference engine: JPEG decode (libjpeg-turbo via `
 - Ship the Rust path as functionally equivalent (recall/precision/IoU above), not bit-identical to the app. State this plainly.
 - Optional later: reverse the IPP resize (Tier 2 target: `libippicv`'s linear 8u C3 resize; REA + Ghidra on the Linux container) to make the output bit-identical; low priority because detections already agree.
 - Next: SAM2 box-to-mask-to-polygon in Rust, then YOLO/COCO export, then profiling vs the app (size, startup, RAM, latency, CPU-only).
+
+## Update: SAM2 segmentation in Rust (`labelcli ground`)
+Module `labelcore::segment`: SAM 2.1 encoder + per-box decoder via ONNX Runtime, bilinear logit upsample, threshold 0, largest 8-connected component, Moore outer-contour trace, Douglas-Peucker at 0.001 x perimeter. Checker: `rea/reconstruction/check_rust_sam.py` (objects matched to the app by label and box overlap, then polygon raster IoU).
+
+| Image 139, prompt person.chair.tv | Result |
+|---|---|
+| Objects with polygon raster IoU >= 0.95 vs the app | **9 / 10** (0.964-1.000, median 0.984) |
+| The 10th | the app's own polygon there is a tiny 8-point fragment (finding 11); mine is the main region |
+| Vertex counts | close to the app's (e.g. 61 = 61, 23 = 23, 90 vs 88, 142 vs 141); not identical |
+| CPU timings (server, ONNX Runtime CPU) | model load 6.7 s (SAM2 large encoder is 889 MB), detect 4.0 s, segment 5.4 s for 10 boxes |
+Detection order differs from the app's (query slots reshuffle under the tiny pixel differences from finding 12), so object matching must be by label and overlap, never by index.
