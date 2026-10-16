@@ -25,9 +25,9 @@ for pm in ["squash_cv2", "squash_pil"]:
     for lab in [(2, 3), (3, 2), (1, 1)]:
         pc = np.stack([boxes[:, [0, 1]] * [1024 / W0, 1024 / H0], boxes[:, [2, 3]] * [1024 / W0, 1024 / H0]], 1).astype(np.float32)
         pl = np.tile(np.array(lab, np.float32), (len(boxes), 1))
-        out = dec.run(None, {"image_embed": emb, "high_res_feats_0": f0, "high_res_feats_1": f1, "point_coords": pc, "point_labels": pl,
-                             "mask_input": np.zeros((len(boxes), 1, 256, 256), np.float32), "has_mask_input": np.zeros(len(boxes), np.float32)})
-        masks, ious = out[0], out[1]
+        outs = [dec.run(None, {"image_embed": emb, "high_res_feats_0": f0, "high_res_feats_1": f1, "point_coords": pc[i:i+1], "point_labels": pl[i:i+1],
+                               "mask_input": np.zeros((1, 1, 256, 256), np.float32), "has_mask_input": np.zeros(1, np.float32)}) for i in range(len(boxes))]
+        masks = np.concatenate([o[0] for o in outs]); ious = np.concatenate([o[1] for o in outs])
         if (pm, lab) == ("squash_cv2", (2, 3)): print("mask shape", masks.shape, "iou shape", ious.shape, flush=True)
         for sel in ["argmax_iou", "idx0", "idx1", "idx2"]:
             vals = []
