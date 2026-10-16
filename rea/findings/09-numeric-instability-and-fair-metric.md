@@ -1,5 +1,7 @@
 # 09 - Why exact coordinates never matched, and the right way to score it
 
+> Update (finding 10, Tier 2): the remaining gap was an ONNX Runtime version mismatch (app bundles 1.31.0). Under 1.31.0 all scores match to 4 decimals. The fair-metric advice stands for cross-machine tests; the "cannot be matched by guessing" conclusion below is superseded.
+
 Context: finding 08 reported the crowded image (139) as 5/10 exact with an 18 px "max error". That looked like a wrong reverse-engineering. This note shows it was mostly the wrong yardstick, and what is still unexplained.
 
 ## Experiments (all black-box: app outputs vs my runs of the same downloaded ONNX file)
