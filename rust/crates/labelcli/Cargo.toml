@@ -7,4 +7,4 @@ license.workspace = true
 [dependencies]
 anyhow = "1"
 labelcore = { path = "../labelcore" }
-serde_json = "1"
+serde_json = { version = "1", features = ["preserve_order"] }
