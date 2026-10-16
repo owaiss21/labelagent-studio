@@ -1,0 +1,15 @@
+__pycache__/
+*.pyc
+.venv/
+.env
+# binaries and weights stay out of git
+rea/artifacts/*
+!rea/artifacts/.gitkeep
+models/
+datasets/
+runs/
+*.onnx
+*.pt
+*.pth
+*.exe
+*.zip
