@@ -15,7 +15,7 @@ pub struct Detection {
 }
 
 pub struct Detector {
-    _env: std::sync::Arc<Environment>,
+    _env: Environment,
     session: Session,
     tok: Tokenizer,
 }
