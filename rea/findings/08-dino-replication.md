@@ -1,5 +1,7 @@
 # 08 - Replication of the recovered text-to-box recipe
 
+> Correction: the exact-coordinate yardstick used here was misleading. See finding 09: with class-aware IoU matching the same recipe scores 20/21 boxes, mean IoU 0.995.
+
 Method: the recipe from finding 07 (RGB, squash to 1200x800 with OpenCV bilinear, ImageNet norm, BERT-uncased text masks, sigmoid, max-token > threshold, truncate to integer pixels) was fixed in advance and run on four images, scored against boxes the real app saved for the same image/prompt/threshold (0.30). Script: `rea/reconstruction/dino_replicate.py`. Oracles: `rea/evidence/oracle-*.json` (+ `139-tvpersonchair.json`).
 
 | Image (size) | Prompt | App boxes | Mine | Exact | Mean worst-coord err | Max err | Mean score err |
