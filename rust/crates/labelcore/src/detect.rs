@@ -1,8 +1,7 @@
 //! Text-prompt detector inference + post-processing (rea/findings/07, 10).
 use crate::{preprocess, text};
 use anyhow::{anyhow, Result};
-use ndarray::{Array2, Array3, Array4};
-use ort::{session::Session, value::Tensor};
+use ort::{environment::Environment, session::Session, value::Tensor};
 use serde::Serialize;
 use std::path::Path;
 use tokenizers::Tokenizer;
@@ -16,15 +15,18 @@ pub struct Detection {
 }
 
 pub struct Detector {
+    _env: std::sync::Arc<Environment>,
     session: Session,
     tok: Tokenizer,
 }
 
 impl Detector {
     pub fn new(model: &Path, tokenizer_json: &Path) -> Result<Self> {
-        let session = Session::builder()?.commit_from_file(model)?;
+        // libonnxruntime is located through ORT_DYLIB_PATH (load-dynamic).
+        let env = ort::init().with_telemetry(false).build()?;
+        let session = Session::builder(&env)?.commit_from_file(model)?;
         let tok = Tokenizer::from_file(tokenizer_json).map_err(|e| anyhow!("{e}"))?;
-        Ok(Self { session, tok })
+        Ok(Self { _env: env, session, tok })
     }
 
     pub fn detect(&mut self, image: &Path, prompt: &str, threshold: f32) -> Result<Vec<Detection>> {
@@ -32,12 +34,12 @@ impl Detector {
         let blob = preprocess::prepare_detector_input(&img);
         let t = text::encode(&self.tok, prompt)?;
         let n = t.ids.len();
-        let img_t = Tensor::from_array(Array4::from_shape_vec((1, 3, preprocess::DET_H, preprocess::DET_W), blob)?)?;
-        let ids = Tensor::from_array(Array2::from_shape_vec((1, n), t.ids.clone())?)?;
-        let att = Tensor::from_array(Array2::from_elem((1, n), true))?;
-        let tt = Tensor::from_array(Array2::from_elem((1, n), 0i64))?;
-        let pos = Tensor::from_array(Array2::from_shape_vec((1, n), t.position_ids.clone())?)?;
-        let tm = Tensor::from_array(Array3::from_shape_vec((1, n, n), t.mask.clone())?)?;
+        let img_t = Tensor::from_array(([1usize, 3, preprocess::DET_H, preprocess::DET_W], blob))?;
+        let ids = Tensor::from_array(([1usize, n], t.ids.clone()))?;
+        let att = Tensor::from_array(([1usize, n], vec![true; n]))?;
+        let tt = Tensor::from_array(([1usize, n], vec![0i64; n]))?;
+        let pos = Tensor::from_array(([1usize, n], t.position_ids.clone()))?;
+        let tm = Tensor::from_array(([1usize, n, n], t.mask.clone()))?;
         let outputs = self.session.run(ort::inputs![
             "img" => img_t, "input_ids" => ids, "attention_mask" => att,
             "token_type_ids" => tt, "position_ids" => pos, "text_token_mask" => tm
