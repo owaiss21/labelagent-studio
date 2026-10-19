@@ -6,3 +6,7 @@ Raw images for the one-sentence demo come from a public hard-hat dataset.
 - License: CC0 1.0 (public domain dedication, as stated on the dataset card).
 - Use here: a random 200-image subset is given to the agent **without** its annotations. The original boxes are held back and used only to score the result (mAP of the model trained on the agent's labels).
 - The images are not stored in this repository; `demo/fetch.md` (later) lists the exact subset seed.
+
+## Layout and classes
+- 5,000 PNG images, 416x416. Held-back boxes: `helmet` (18,966), `head` (5,785; a bare head, i.e. no hard hat) and `person` (751).
+- The "no hard hat" rule in the agent demo maps to `head` boxes that do not overlap a `helmet` box.
