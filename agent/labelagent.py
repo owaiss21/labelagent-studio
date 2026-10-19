@@ -38,9 +38,12 @@ Rules:
 - One class per thing the user wants labeled or flagged.
 - When the thing must be PRESENT, the detect phrase names that thing itself.
 - When the user wants to flag something ABSENT, the detect phrase names the object that should carry it, and the verify question is true only when the item is missing.
+- Box the smallest object that shows the answer: for worn items name the body part that carries them (head, hand, foot), never the whole person.
 - Several classes may share a detect phrase; the verify question tells them apart.
 Example request: Mark every dog on a leash and flag dogs without one.
 Example answer: {"classes": [{"name": "leashed_dog", "detect": "dog", "verify": "Is this dog on a leash?"}, {"name": "unleashed_dog", "detect": "dog", "verify": "Is this dog without any leash?"}]}
+Example request: Label gloves on hands and flag bare hands.
+Example answer: {"classes": [{"name": "gloved_hand", "detect": "hand", "verify": "Is this hand wearing a glove?"}, {"name": "bare_hand", "detect": "hand", "verify": "Is this hand bare, with no glove?"}]}
 Request: """ + sentence
     msg = [{"role": "user", "content": [{"type": "text", "text": prompt}]}]
     text = proc.apply_chat_template(msg, tokenize=False, add_generation_prompt=True)
