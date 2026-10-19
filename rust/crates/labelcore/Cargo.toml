@@ -8,7 +8,7 @@ license.workspace = true
 anyhow = "1"
 mozjpeg = "0.10"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
-ort = { version = "2.0.0-rc.10", default-features = false, features = ["load-dynamic"] }
+ort = { version = "2.0.0-rc.10", default-features = false, features = ["load-dynamic", "cuda"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 tokenizers = { version = "0.21", default-features = false, features = ["onig"] }

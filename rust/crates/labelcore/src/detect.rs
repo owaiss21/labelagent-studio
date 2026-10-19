@@ -26,7 +26,7 @@ pub struct Detector {
 
 impl Detector {
     pub fn new(env: &Environment, model: &Path, tokenizer_json: &Path) -> Result<Self> {
-        let session = Session::builder(env)?.commit_from_file(model)?;
+        let session = crate::session_builder(env)?.commit_from_file(model)?;
         let tok = Tokenizer::from_file(tokenizer_json).map_err(|e| anyhow!("{e}"))?;
         Ok(Self { session, tok })
     }

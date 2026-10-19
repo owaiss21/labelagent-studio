@@ -24,8 +24,8 @@ pub struct Segment {
 impl Segmenter {
     pub fn new(env: &Environment, encoder: &Path, decoder: &Path) -> Result<Self> {
         Ok(Self {
-            enc: Session::builder(env)?.commit_from_file(encoder)?,
-            dec: Session::builder(env)?.commit_from_file(decoder)?,
+            enc: crate::session_builder(env)?.commit_from_file(encoder)?,
+            dec: crate::session_builder(env)?.commit_from_file(decoder)?,
         })
     }
 
