@@ -33,19 +33,20 @@ def plan(sentence):
     proc = AutoProcessor.from_pretrained(VLM_DIR)
     model = Qwen2_5_VLForConditionalGeneration.from_pretrained(VLM_DIR, torch_dtype=torch.bfloat16, device_map="cuda").eval()
     prompt = """You configure an image auto-labeling tool. Turn the request into JSON only, no prose.
-Format: {"classes": [{"name": short snake_case label, "detect": short noun phrase for an open-vocabulary object detector, "verify": a yes/no question about a cropped image of one detection}]}
+Format: {"classes": [{"name": short snake_case label, "detect": short noun phrase for an open-vocabulary object detector, "verify": a yes/no question about a cropped image of one detection, "complement_of": null, or the name of the class this one is the exact opposite of}]}
 Rules:
 - One class per thing the user wants labeled or flagged.
 - When the thing must be PRESENT, the detect phrase names that thing itself.
 - When the user wants to flag something ABSENT, the detect phrase names the object that should carry it, and the verify question is true only when the item is missing.
 - Box the smallest object that shows the answer: for worn items name the body part that carries them (head, hand, foot), never the whole person.
+- A class that flags absence sets complement_of to its positive class; its verify question is then unused.
 - Several classes may share a detect phrase; the verify question tells them apart.
 Example request: Mark every dog on a leash and flag dogs without one.
-Example answer: {"classes": [{"name": "leashed_dog", "detect": "dog", "verify": "Is this dog on a leash?"}, {"name": "unleashed_dog", "detect": "dog", "verify": "Is this dog without any leash?"}]}
+Example answer: {"classes": [{"name": "leashed_dog", "detect": "dog", "verify": "Is this dog on a leash?", "complement_of": null}, {"name": "unleashed_dog", "detect": "dog", "verify": "Is this dog without any leash?", "complement_of": "leashed_dog"}]}
 Example request: Label every cyclist's helmet and flag cyclists who ride without one.
-Example answer: {"classes": [{"name": "helmet", "detect": "head", "verify": "Is this head wearing a helmet?"}, {"name": "no_helmet", "detect": "head", "verify": "Is this a bare head with no helmet?"}]}
+Example answer: {"classes": [{"name": "helmet", "detect": "head", "verify": "Is this head wearing a helmet?", "complement_of": null}, {"name": "no_helmet", "detect": "head", "verify": "Is this a bare head with no helmet?", "complement_of": "helmet"}]}
 Example request: Label gloves on hands and flag bare hands.
-Example answer: {"classes": [{"name": "gloved_hand", "detect": "hand", "verify": "Is this hand wearing a glove?"}, {"name": "bare_hand", "detect": "hand", "verify": "Is this hand bare, with no glove?"}]}
+Example answer: {"classes": [{"name": "gloved_hand", "detect": "hand", "verify": "Is this hand wearing a glove?", "complement_of": null}, {"name": "bare_hand", "detect": "hand", "verify": "Is this hand bare, with no glove?", "complement_of": "gloved_hand"}]}
 Request: """ + sentence
     msg = [{"role": "user", "content": [{"type": "text", "text": prompt}]}]
     text = proc.apply_chat_template(msg, tokenize=False, add_generation_prompt=True)
@@ -119,6 +120,8 @@ ds = out / "dataset"
 shutil.rmtree(ds, ignore_errors=True)
 (ds / "images").mkdir(parents=True)
 (ds / "labels").mkdir(parents=True)
+names_idx = {c["name"]: i for i, c in enumerate(classes)}
+positive = {names_idx[c["complement_of"]] for c in classes if c.get("complement_of") in names_idx}
 kept = [0] * len(classes)
 total = [0] * len(classes)
 for img in sorted(images.iterdir()):
@@ -126,7 +129,11 @@ for img in sorted(images.iterdir()):
         continue
     shutil.copy(img, ds / "images" / img.name)
     lines = []
-    for c, xc, yc, w, h, p in review.get(img.stem, []):
+    boxes = review.get(img.stem, [])
+    pos = {(round(xc, 5), round(yc, 5), round(w, 5), round(h, 5)): p for c, xc, yc, w, h, p in boxes if c in positive}
+    for c, xc, yc, w, h, p in boxes:
+        if classes[c].get("complement_of") in names_idx:
+            p = 1 - pos.get((round(xc, 5), round(yc, 5), round(w, 5), round(h, 5)), 1.0)
         total[c] += 1
         if p >= THRESH:
             kept[c] += 1
