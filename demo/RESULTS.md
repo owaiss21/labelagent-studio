@@ -25,3 +25,29 @@ Bare heads (the "no hard hat" class) are essentially never found by the text pro
 2. Recall/threshold: pick the threshold per class from reviewed samples instead of a fixed 0.30.
 3. Heads without helmets: a rule layer (head boxes that do not overlap a helmet box) since the text prompt does not find them directly.
 4. Report mAP per class next to the ceiling above.
+
+## VLM crop review (Qwen2.5-VL-7B, yes/no on each box crop)
+998 zero-shot helmet boxes reviewed in 21 s (GPU). Keeping boxes with P(yes) above a threshold:
+
+| P(yes) threshold | kept | helmet precision | helmet recall (IoU >= 0.5) |
+|---|---|---|---|
+| none | 998 | 0.444 | 0.529 |
+| 0.30 | 705 | 0.487 | 0.409 |
+| 0.50 | 606 | 0.520 | 0.376 |
+| 0.70 | 505 | 0.535 | 0.322 |
+| 0.85 | 411 | 0.557 | 0.273 |
+
+Review removes some wrong boxes but costs recall almost one-for-one, so it barely helps at IoU 0.5. The reason is below.
+
+## Most of the "errors" are a box-convention mismatch, not missed objects
+The same zero-shot labels scored at looser overlap:
+
+| IoU needed to count as a match | helmet precision | helmet recall |
+|---|---|---|
+| 0.5 | 0.44 | 0.53 |
+| 0.3 | **0.72** | **0.86** |
+| 0.1 | 0.73 | 0.87 |
+
+Matched helmet boxes (IoU >= 0.3, n = 769) vs the dataset's boxes: median width ratio 0.89, median height ratio 0.65, centre offset -0.14 of the box height (ours sits higher). The dataset's helmet boxes reach further down over the upper face; the text detector boxes the hat itself. Both are reasonable; they are different conventions, and a one-sentence request cannot say which one the user wants.
+
+Consequence for the demo: report mAP at IoU 0.5 *and* at 0.3, and say why. A natural product answer is a style calibration from a handful of user-corrected boxes (not part of the no-human demo).
