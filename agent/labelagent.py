@@ -140,7 +140,7 @@ step("export dataset " + ", ".join(f"{c['name']} {k}/{t}" for c, k, t in zip(cla
 t0 = time.time()
 yolo = Path(sys.executable).parent / "yolo"
 r = subprocess.run([str(yolo), "detect", "train", f"data={ds / 'dataset.yaml'}", "model=yolo11n.pt", "imgsz=416", "epochs=60",
-                    "batch=32", "device=0", f"project={out / 'runs'}", "name=train", "exist_ok=True", "plots=False", "verbose=False"],
+                    "batch=32", "device=0", f"project={(out / 'runs').resolve()}", "name=train", "exist_ok=True", "plots=False", "verbose=False"],
                    env=env2, capture_output=True, text=True)
 if r.returncode:
     sys.exit(r.stderr[-2000:])
