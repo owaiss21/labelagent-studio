@@ -1,0 +1,131 @@
+"""LabelAgent: one sentence + a folder of raw images -> reviewed labels -> YOLO dataset -> trained model -> report.
+
+usage: labelagent.py "<sentence>" <images_dir> <out_dir>
+Environment (all optional, defaults suit the analysis server):
+  LABEL_HOME      directory with the built `labelcli`, models and runtime pieces (default ~/r3a)
+"""
+import json, os, re, shutil, subprocess, sys, time
+from pathlib import Path
+
+HOME = Path(os.environ.get("LABEL_HOME", Path.home() / "r3a"))
+WORK = HOME / "work"
+LABELCLI = HOME / "rust/target/release/labelcli"
+ORT_GPU = HOME / "ortgpu13"
+VLM_DIR = WORK / "qwen25vl7b"
+HERE = Path(__file__).resolve().parent
+
+sentence, images, out = sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3])
+out.mkdir(parents=True, exist_ok=True)
+log = []
+
+
+def step(name, t0):
+    dt = time.time() - t0
+    log.append((name, dt))
+    print(f"[{dt:6.1f}s] {name}", flush=True)
+
+
+# 1. Plan: sentence -> classes, each with a detector phrase and a yes/no check for crops -----------------
+def plan(sentence):
+    import torch
+    from transformers import AutoProcessor, Qwen2_5_VLForConditionalGeneration
+
+    proc = AutoProcessor.from_pretrained(VLM_DIR)
+    model = Qwen2_5_VLForConditionalGeneration.from_pretrained(VLM_DIR, torch_dtype=torch.bfloat16, device_map="cuda").eval()
+    prompt = (
+        "You configure an image auto-labeling tool. Turn the request into JSON only, no prose.\n"
+        'Format: {"classes": [{"name": short snake_case label, "detect": short noun phrase for an open-vocabulary '
+        'object detector, "verify": a yes/no question about a cropped image of one detection}]}\n'
+        "Rules: one class per thing the user wants labeled. If the user wants to flag something being absent "
+        "(e.g. a person without a hard hat), make a class whose detect phrase finds the body part or object "
+        "that should carry it (e.g. head) and whose verify question is true only when the item is absent.\n"
+        "Request: " + sentence
+    )
+    msg = [{"role": "user", "content": [{"type": "text", "text": prompt}]}]
+    text = proc.apply_chat_template(msg, tokenize=False, add_generation_prompt=True)
+    inputs = proc(text=[text], return_tensors="pt").to("cuda")
+    with torch.no_grad():
+        ids = model.generate(**inputs, max_new_tokens=300, do_sample=False)
+    reply = proc.batch_decode(ids[:, inputs.input_ids.shape[1]:], skip_special_tokens=True)[0]
+    del model
+    torch.cuda.empty_cache()
+    m = re.search(r"\{.*\}", reply, re.S)
+    return json.loads(m.group(0))["classes"], reply
+
+
+t0 = time.time()
+classes, raw_plan = plan(sentence)
+(out / "plan.json").write_text(json.dumps({"sentence": sentence, "classes": classes, "raw": raw_plan}, indent=2))
+step("plan", t0)
+print(json.dumps(classes, indent=2))
+
+# 2. Detect (+ later segment) with the Rust pipeline on the GPU ------------------------------------------
+phrases = [c["detect"].lower().strip(" .") for c in classes]
+(out / "phrases.txt").write_text("\n".join(phrases) + "\n")
+env = dict(os.environ)
+capi = ORT_GPU / "onnxruntime/capi"
+env["ORT_DYLIB_PATH"] = str(capi / "libonnxruntime.so.1.31.0")
+env["LD_LIBRARY_PATH"] = ":".join([str(ORT_GPU / "nvidia/cu13/lib"), str(ORT_GPU / "nvidia/cudnn/lib"), str(capi)])
+env["LABEL_EP"] = "cuda"
+t0 = time.time()
+det_dir = out / "detect"
+shutil.rmtree(det_dir, ignore_errors=True)
+r = subprocess.run(
+    [str(LABELCLI), "label-folder", str(WORK / "groundingdino_fp32.onnx"), str(WORK / "tokenizer.json"), "-", "-",
+     str(images), ".".join(dict.fromkeys(phrases)) if len(set(phrases)) == len(phrases) else ".".join(phrases),
+     str(out / "phrases.txt"), str(det_dir), "0.20"],
+    env=env, capture_output=True, text=True)
+if r.returncode:
+    sys.exit(r.stderr[-2000:])
+summary = json.loads(r.stdout.strip().splitlines()[-1])
+step(f"detect ({summary['images']} images, {summary['objects']} candidate boxes)", t0)
+
+# 3. Review every candidate crop with the vision-language model -----------------------------------------
+t0 = time.time()
+(out / "questions.json").write_text(json.dumps({p: c["verify"] for p, c in zip(phrases, classes)}))
+env2 = {k: v for k, v in os.environ.items() if k not in ("LD_LIBRARY_PATH", "ORT_DYLIB_PATH", "LABEL_EP")}
+r = subprocess.run([sys.executable, str(HERE / "review.py"), str(images), str(det_dir / "yolo"), str(out / "phrases.txt"),
+                    str(out / "questions.json"), str(out / "review.json"), str(VLM_DIR)], env=env2, capture_output=True, text=True)
+if r.returncode:
+    sys.exit(r.stderr[-2000:])
+step("review", t0)
+
+# 4. Keep confirmed boxes and write the YOLO dataset ------------------------------------------------------
+THRESH = 0.5
+review = json.loads((out / "review.json").read_text())
+ds = out / "dataset"
+shutil.rmtree(ds, ignore_errors=True)
+(ds / "images").mkdir(parents=True)
+(ds / "labels").mkdir(parents=True)
+kept = [0] * len(classes)
+total = [0] * len(classes)
+for img in sorted(images.iterdir()):
+    if img.suffix.lower() not in (".png", ".jpg", ".jpeg"):
+        continue
+    shutil.copy(img, ds / "images" / img.name)
+    lines = []
+    for c, xc, yc, w, h, p in review.get(img.stem, []):
+        total[c] += 1
+        if p >= THRESH:
+            kept[c] += 1
+            lines.append(f"{c} {xc:.6f} {yc:.6f} {w:.6f} {h:.6f}")
+    (ds / "labels" / (img.stem + ".txt")).write_text("\n".join(lines) + ("\n" if lines else ""))
+names = "".join(f"  {i}: {c['name']}\n" for i, c in enumerate(classes))
+(ds / "dataset.yaml").write_text(f"path: {ds.resolve()}\ntrain: images\nval: images\nnames:\n{names}")
+step("export dataset " + ", ".join(f"{c['name']} {k}/{t}" for c, k, t in zip(classes, kept, total)), time.time())
+
+# 5. Train a small YOLO on the reviewed labels ------------------------------------------------------------
+t0 = time.time()
+yolo = Path(sys.executable).parent / "yolo"
+r = subprocess.run([str(yolo), "detect", "train", f"data={ds / 'dataset.yaml'}", "model=yolo11n.pt", "imgsz=416", "epochs=60",
+                    "batch=32", "device=0", f"project={out / 'runs'}", "name=train", "exist_ok=True", "plots=False", "verbose=False"],
+                   env=env2, capture_output=True, text=True)
+if r.returncode:
+    sys.exit(r.stderr[-2000:])
+step("train", t0)
+
+(out / "summary.json").write_text(json.dumps({
+    "sentence": sentence, "classes": classes, "kept": kept, "candidates": total,
+    "timings": [{"step": n, "seconds": round(s, 1)} for n, s in log],
+    "weights": str(out / "runs/train/weights/best.pt")}, indent=2))
+print("done:", out / "summary.json")
