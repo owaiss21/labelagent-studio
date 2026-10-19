@@ -51,3 +51,28 @@ The same zero-shot labels scored at looser overlap:
 Matched helmet boxes (IoU >= 0.3, n = 769) vs the dataset's boxes: median width ratio 0.89, median height ratio 0.65, centre offset -0.14 of the box height (ours sits higher). The dataset's helmet boxes reach further down over the upper face; the text detector boxes the hat itself. Both are reasonable; they are different conventions, and a one-sentence request cannot say which one the user wants.
 
 Consequence for the demo: report mAP at IoU 0.5 *and* at 0.3, and say why. A natural product answer is a style calibration from a handful of user-corrected boxes (not part of the no-human demo).
+
+## Agent run: one sentence, 200 raw images
+
+Sentence: "Label every worker's hard hat, and flag anyone who is not wearing one."
+
+Plan (generated): `hard_hat` and `no_hard_hat`, both detect "head"; `no_hard_hat` is the complement of `hard_hat`, scored as 1 - P(yes) of the positive question (the negated question alone is answered "no" for almost every crop).
+
+| step | seconds |
+|---|---|
+| plan | 7.8 |
+| detect (1,118 candidates on 200 images) | 28.1 |
+| VLM review | 19.6 |
+| train YOLO11n, 60 epochs | 83.1 |
+| total wall, one command | 139.2 |
+
+Kept boxes: hard_hat 433/559, no_hard_hat 133/559.
+
+AP of the trained detector on 500 held-out images against the human labels (hard_hat vs helmet, no_hard_hat vs head):
+
+| | helmet | head | mAP |
+|---|---|---|---|
+| IoU 0.5 | 0.566 | 0.192 | 0.379 |
+| IoU 0.3 | 0.606 | 0.203 | 0.404 |
+
+For reference the human-label ceiling is helmet 0.858 / head 0.811, so the head class is the weak point (box convention and tiny crowd heads, see above).
