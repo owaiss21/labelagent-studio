@@ -42,6 +42,8 @@ Rules:
 - Several classes may share a detect phrase; the verify question tells them apart.
 Example request: Mark every dog on a leash and flag dogs without one.
 Example answer: {"classes": [{"name": "leashed_dog", "detect": "dog", "verify": "Is this dog on a leash?"}, {"name": "unleashed_dog", "detect": "dog", "verify": "Is this dog without any leash?"}]}
+Example request: Label every cyclist's helmet and flag cyclists who ride without one.
+Example answer: {"classes": [{"name": "helmet", "detect": "head", "verify": "Is this head wearing a helmet?"}, {"name": "no_helmet", "detect": "head", "verify": "Is this a bare head with no helmet?"}]}
 Example request: Label gloves on hands and flag bare hands.
 Example answer: {"classes": [{"name": "gloved_hand", "detect": "hand", "verify": "Is this hand wearing a glove?"}, {"name": "bare_hand", "detect": "hand", "verify": "Is this hand bare, with no glove?"}]}
 Request: """ + sentence
