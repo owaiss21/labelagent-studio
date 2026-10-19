@@ -29,8 +29,8 @@ impl Segmenter {
         })
     }
 
-    /// One mask/polygon per box (x1, y1, x2, y2 in original-image pixels).
-    pub fn segment(&mut self, img: &Rgb8, boxes: &[[f32; 4]]) -> Result<Vec<Segment>> {
+    /// Encoder input for an image: 1024x1024 squash-resize, ImageNet normalisation, CHW.
+    pub fn prepare(img: &Rgb8) -> Vec<f32> {
         let r = resize_linear_u8(img, SIZE, SIZE);
         let n = SIZE * SIZE;
         let mut t = vec![0f32; 3 * n];
@@ -39,6 +39,16 @@ impl Segmenter {
                 t[c * n + p] = (r[p * 3 + c] as f32 / 255.0 - MEAN[c]) / STD[c];
             }
         }
+        t
+    }
+
+    /// One mask/polygon per box (x1, y1, x2, y2 in original-image pixels).
+    pub fn segment(&mut self, img: &Rgb8, boxes: &[[f32; 4]]) -> Result<Vec<Segment>> {
+        self.segment_prepared(Self::prepare(img), img.w, img.h, boxes)
+    }
+
+    /// Same as `segment`, with the encoder input already built by `prepare`.
+    pub fn segment_prepared(&mut self, t: Vec<f32>, w: usize, h: usize, boxes: &[[f32; 4]]) -> Result<Vec<Segment>> {
         let eo = self.enc.run(ort::inputs!["image" => Tensor::from_array(([1usize, 3, SIZE, SIZE], t))?])?;
         let grab = |name: &str| -> Result<(Vec<usize>, Vec<f32>)> {
             let (s, d) = eo[name].try_extract_tensor::<f32>()?;
@@ -47,7 +57,7 @@ impl Segmenter {
         let (s0, f0) = grab("high_res_feats_0")?;
         let (s1, f1) = grab("high_res_feats_1")?;
         let (se, emb) = grab("image_embed")?;
-        let (fw, fh) = (img.w as f32, img.h as f32);
+        let (fw, fh) = (w as f32, h as f32);
         let mut out = Vec::with_capacity(boxes.len());
         for b in boxes {
             let pc = vec![b[0] * SIZE as f32 / fw, b[1] * SIZE as f32 / fh, b[2] * SIZE as f32 / fw, b[3] * SIZE as f32 / fh];
@@ -69,9 +79,9 @@ impl Segmenter {
                 }
             }
             let low = &masks[k * 256 * 256..(k + 1) * 256 * 256];
-            let mask = upsample_threshold(low, 256, 256, img.w, img.h);
+            let mask = upsample_threshold(low, 256, 256, w, h);
             let mask_pixels = mask.iter().filter(|&&v| v != 0).count();
-            let polygon = largest_polygon(&mask, img.w, img.h);
+            let polygon = largest_polygon(&mask, w, h);
             out.push(Segment { polygon, pred_iou: ious[k], mask_pixels });
         }
         Ok(out)

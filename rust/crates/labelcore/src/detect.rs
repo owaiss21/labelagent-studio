@@ -31,10 +31,20 @@ impl Detector {
         Ok(Self { session, tok })
     }
 
+    /// Token ids and masks for a prompt; compute once and reuse for every image.
+    pub fn prompt(&self, prompt: &str) -> Result<text::TextInputs> {
+        text::encode(&self.tok, prompt)
+    }
+
     pub fn detect(&mut self, image: &Path, prompt: &str, threshold: f32) -> Result<Vec<Detection>> {
         let img = preprocess::decode(image)?;
         let blob = preprocess::prepare_detector_input(&img);
-        let t = text::encode(&self.tok, prompt)?;
+        let t = self.prompt(prompt)?;
+        self.infer(blob, img.w, img.h, &t, threshold)
+    }
+
+    /// Run the detector on an already preprocessed image (`prepare_detector_input`) of original size w x h.
+    pub fn infer(&mut self, blob: Vec<f32>, w: usize, h: usize, t: &text::TextInputs, threshold: f32) -> Result<Vec<Detection>> {
         let n = t.ids.len();
         let img_t = Tensor::from_array(([1usize, 3, preprocess::DET_H, preprocess::DET_W], blob))?;
         let ids = Tensor::from_array(([1usize, n], t.ids.clone()))?;
@@ -49,7 +59,7 @@ impl Detector {
         let (lshape, logits) = outputs["logits"].try_extract_tensor::<f32>()?;
         let (_, boxes) = outputs["boxes"].try_extract_tensor::<f32>()?;
         let (q, l) = (lshape[1] as usize, lshape[2] as usize);
-        let (fw, fh) = (img.w as f64, img.h as f64);
+        let (fw, fh) = (w as f64, h as f64);
         let mut out = Vec::new();
         for qi in 0..q {
             let row = &logits[qi * l..qi * l + l.min(n)];

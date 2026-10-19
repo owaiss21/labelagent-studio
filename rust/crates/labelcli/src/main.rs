@@ -73,24 +73,28 @@ fn main() -> Result<()> {
                 .filter(|p| matches!(p.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).as_deref(), Some("jpg" | "jpeg" | "png")))
                 .collect();
             files.sort();
-            let mut anns = Vec::new();
             let t_all = Instant::now();
-            for f in &files {
-                let t = Instant::now();
-                let dets = det.detect(f, &a[7], thr)?;
-                let img = preprocess::decode(f)?;
-                let polys = match (&mut seg, dets.is_empty()) {
-                    (Some(s), false) => s.segment(&img, &dets.iter().map(|d| d.bbox).collect::<Vec<_>>())?.into_iter().map(|x| Some(x.polygon)).collect(),
-                    _ => vec![None; dets.len()],
-                };
-                let shapes = dets.iter().zip(polys).map(|(d, p)| Shape { label: d.label.clone(), score: d.score, bbox: d.bbox, polygon: p }).collect();
-                let name = f.file_name().unwrap().to_string_lossy().to_string();
-                let ann = ImageAnn { file_name: name.clone(), width: img.w, height: img.h, shapes };
-                let stem = f.file_stem().unwrap().to_string_lossy().to_string();
-                std::fs::write(out.join("annotations").join(format!("{stem}.json")), export::annotation_json(&ann, env!("CARGO_PKG_VERSION")))?;
-                std::fs::write(out.join("yolo").join(format!("{stem}.txt")), export::yolo_hbb(&ann, &classes))?;
-                eprintln!("{name}: {} objects in {:?}", ann.shapes.len(), t.elapsed());
-                anns.push(ann);
+            let anns = if std::env::var("LABEL_SERIAL").is_ok() {
+                let mut anns = Vec::new();
+                for f in &files {
+                    let dets = det.detect(f, &a[7], thr)?;
+                    let img = preprocess::decode(f)?;
+                    let polys = match (&mut seg, dets.is_empty()) {
+                        (Some(s), false) => s.segment(&img, &dets.iter().map(|d| d.bbox).collect::<Vec<_>>())?.into_iter().map(|x| Some(x.polygon)).collect(),
+                        _ => vec![None; dets.len()],
+                    };
+                    let shapes = dets.iter().zip(polys).map(|(d, p)| Shape { label: d.label.clone(), score: d.score, bbox: d.bbox, polygon: p }).collect();
+                    anns.push(ImageAnn { file_name: f.file_name().unwrap().to_string_lossy().to_string(), width: img.w, height: img.h, shapes });
+                }
+                anns
+            } else {
+                let threads = std::env::var("LABEL_PREP_THREADS").ok().and_then(|v| v.parse().ok()).unwrap_or(4);
+                labelcore::pipeline::label_images(det, seg, files.clone(), &a[7], thr, threads)?
+            };
+            for ann in &anns {
+                let stem = ann.file_name.rsplit_once('.').map(|x| x.0.to_string()).unwrap_or(ann.file_name.clone());
+                std::fs::write(out.join("annotations").join(format!("{stem}.json")), export::annotation_json(ann, env!("CARGO_PKG_VERSION")))?;
+                std::fs::write(out.join("yolo").join(format!("{stem}.txt")), export::yolo_hbb(ann, &classes))?;
             }
             std::fs::write(out.join("coco_detection.json"), export::coco_detection(&anns, &classes, "labelcli", env!("CARGO_PKG_VERSION"), &today()))?;
             std::fs::write(out.join("classes.txt"), classes.join("
