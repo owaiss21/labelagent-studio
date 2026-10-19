@@ -32,15 +32,16 @@ def plan(sentence):
 
     proc = AutoProcessor.from_pretrained(VLM_DIR)
     model = Qwen2_5_VLForConditionalGeneration.from_pretrained(VLM_DIR, torch_dtype=torch.bfloat16, device_map="cuda").eval()
-    prompt = (
-        "You configure an image auto-labeling tool. Turn the request into JSON only, no prose.\n"
-        'Format: {"classes": [{"name": short snake_case label, "detect": short noun phrase for an open-vocabulary '
-        'object detector, "verify": a yes/no question about a cropped image of one detection}]}\n'
-        "Rules: one class per thing the user wants labeled. If the user wants to flag something being absent "
-        "(e.g. a person without a hard hat), make a class whose detect phrase finds the body part or object "
-        "that should carry it (e.g. head) and whose verify question is true only when the item is absent.\n"
-        "Request: " + sentence
-    )
+    prompt = """You configure an image auto-labeling tool. Turn the request into JSON only, no prose.
+Format: {"classes": [{"name": short snake_case label, "detect": short noun phrase for an open-vocabulary object detector, "verify": a yes/no question about a cropped image of one detection}]}
+Rules:
+- One class per thing the user wants labeled or flagged.
+- When the thing must be PRESENT, the detect phrase names that thing itself.
+- When the user wants to flag something ABSENT, the detect phrase names the object that should carry it, and the verify question is true only when the item is missing.
+- Several classes may share a detect phrase; the verify question tells them apart.
+Example request: Mark every dog on a leash and flag dogs without one.
+Example answer: {"classes": [{"name": "leashed_dog", "detect": "dog", "verify": "Is this dog on a leash?"}, {"name": "unleashed_dog", "detect": "dog", "verify": "Is this dog without any leash?"}]}
+Request: """ + sentence
     msg = [{"role": "user", "content": [{"type": "text", "text": prompt}]}]
     text = proc.apply_chat_template(msg, tokenize=False, add_generation_prompt=True)
     inputs = proc(text=[text], return_tensors="pt").to("cuda")
@@ -61,7 +62,8 @@ print(json.dumps(classes, indent=2))
 
 # 2. Detect (+ later segment) with the Rust pipeline on the GPU ------------------------------------------
 phrases = [c["detect"].lower().strip(" .") for c in classes]
-(out / "phrases.txt").write_text("\n".join(phrases) + "\n")
+uniq = list(dict.fromkeys(phrases))
+(out / "phrases.txt").write_text("\n".join(uniq) + "\n")
 env = dict(os.environ)
 capi = ORT_GPU / "onnxruntime/capi"
 env["ORT_DYLIB_PATH"] = str(capi / "libonnxruntime.so.1.31.0")
@@ -72,19 +74,34 @@ det_dir = out / "detect"
 shutil.rmtree(det_dir, ignore_errors=True)
 r = subprocess.run(
     [str(LABELCLI), "label-folder", str(WORK / "groundingdino_fp32.onnx"), str(WORK / "tokenizer.json"), "-", "-",
-     str(images), ".".join(dict.fromkeys(phrases)) if len(set(phrases)) == len(phrases) else ".".join(phrases),
-     str(out / "phrases.txt"), str(det_dir), "0.20"],
+     str(images), ".".join(uniq), str(out / "phrases.txt"), str(det_dir), "0.20"],
     env=env, capture_output=True, text=True)
 if r.returncode:
     sys.exit(r.stderr[-2000:])
 summary = json.loads(r.stdout.strip().splitlines()[-1])
-step(f"detect ({summary['images']} images, {summary['objects']} candidate boxes)", t0)
+# one candidate per (box, class): a box found for a phrase is checked against every class that uses that phrase
+cands = out / "cands"
+shutil.rmtree(cands, ignore_errors=True)
+cands.mkdir()
+n_cand = 0
+for f in (det_dir / "yolo").glob("*.txt"):
+    lines = []
+    for line in f.read_text().splitlines():
+        if line.strip():
+            u, rest = line.split(" ", 1)
+            for ci, ph in enumerate(phrases):
+                if uniq.index(ph) == int(u):
+                    lines.append(f"{ci} {rest}")
+                    n_cand += 1
+    (cands / f.name).write_text("\n".join(lines) + ("\n" if lines else ""))
+(out / "classes.txt").write_text("\n".join(c["name"] for c in classes) + "\n")
+step(f"detect ({summary['images']} images, {n_cand} candidate boxes)", t0)
 
 # 3. Review every candidate crop with the vision-language model -----------------------------------------
 t0 = time.time()
-(out / "questions.json").write_text(json.dumps({p: c["verify"] for p, c in zip(phrases, classes)}))
+(out / "questions.json").write_text(json.dumps({c["name"]: c["verify"] for c in classes}))
 env2 = {k: v for k, v in os.environ.items() if k not in ("LD_LIBRARY_PATH", "ORT_DYLIB_PATH", "LABEL_EP")}
-r = subprocess.run([sys.executable, str(HERE / "review.py"), str(images), str(det_dir / "yolo"), str(out / "phrases.txt"),
+r = subprocess.run([sys.executable, str(HERE / "review.py"), str(images), str(cands), str(out / "classes.txt"),
                     str(out / "questions.json"), str(out / "review.json"), str(VLM_DIR)], env=env2, capture_output=True, text=True)
 if r.returncode:
     sys.exit(r.stderr[-2000:])
