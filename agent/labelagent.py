@@ -80,7 +80,7 @@ det_dir = out / "detect"
 shutil.rmtree(det_dir, ignore_errors=True)
 r = subprocess.run(
     [str(LABELCLI), "label-folder", str(WORK / "groundingdino_fp32.onnx"), str(WORK / "tokenizer.json"), "-", "-",
-     str(images), ".".join(uniq), str(out / "phrases.txt"), str(det_dir), "0.20"],
+     str(images), ".".join(uniq), str(out / "phrases.txt"), str(det_dir), os.environ.get("LABEL_DETECT_THRESHOLD", "0.05")],
     env=env, capture_output=True, text=True)
 if r.returncode:
     sys.exit(r.stderr[-2000:])
