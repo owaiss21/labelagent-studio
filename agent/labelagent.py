@@ -157,4 +157,28 @@ step("train", t0)
     "sentence": sentence, "classes": classes, "kept": kept, "candidates": total,
     "timings": [{"step": n, "seconds": round(s, 1)} for n, s in log],
     "weights": str(out / "runs/train/weights/best.pt")}, indent=2))
-print("done:", out / "summary.json")
+# 6. Report -----------------------------------------------------------------------------------------------
+NL = chr(10)
+rows = NL.join(f"| {c['name']} | {c['detect']} | {c['verify']} | {t} | {k} |" for c, k, t in zip(classes, kept, total))
+times = NL.join(f"| {n} | {s:.1f} |" for n, s in log)
+report = f"""# LabelAgent report
+
+Request: {sentence}
+
+Images: {len(list((ds / 'images').iterdir()))}
+
+| class | detector phrase | check | candidates | kept |
+|---|---|---|---|---|
+{rows}
+
+Absence classes score 1 - P(yes) of their positive class.
+
+| step | seconds |
+|---|---|
+{times}
+
+Dataset: {ds}
+Weights: {out / 'runs/train/weights/best.pt'}
+"""
+(out / "report.md").write_text(report)
+print("done:", out / "summary.json", out / "report.md")
