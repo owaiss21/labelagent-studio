@@ -9,4 +9,8 @@ See [PLAN.md](PLAN.md) for the roadmap and ground rules.
 
 ## Status
 
-Part 1 (reverse-engineering + Rust rebuild): the text-to-box detector, SAM2 masks/polygons and YOLO/COCO export are reproduced in Rust (`rust/`, `labelcli`), checked against the reference app (see `rea/findings/`). Program size ~34 MB vs 445 MB, ~35% less RAM; CPU latency matches. Next: smaller SAM2 variants, GPU providers, folder-scale pipelining, then the GUI and the agent (Part 2).
+Part 1 (observation-only reverse engineering + Rust rebuild): the text-to-box detector, SAM2 masks/polygons (Tiny to Large, selectable) and YOLO/COCO export are reproduced in Rust (`rust/`, `labelcli`) and checked against the reference app (see `rea/findings/`). Program size ~34 MB vs 445 MB, ~35% less RAM; CPU latency matches the app, and on an RTX 4090 a pipelined folder run labels about 5.5 images per second.
+
+Part 2 (agent, `agent/`): one sentence plus a folder of raw images gives reviewed labels, a YOLO dataset, a quickly trained detector and a report. First run on 200 raw PPE images: 139 s end to end; results and caveats in `demo/RESULTS.md`.
+
+Next: label-quality work (box-style calibration, per-class review), then the GUI with manual tools, OBB, pose, video and OCR.
