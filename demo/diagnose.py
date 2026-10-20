@@ -1,5 +1,5 @@
 """Per-class error analysis of predicted YOLO labels against the human boxes, with contact sheets.
-usage: diagnose.py samples.json yolo_dir out_dir [iou]
+usage: diagnose.py samples.json yolo_dir out_dir images_dir [iou]
 Writes out_dir/<class>_{fp,fn}.jpg (crops with margin, 8 per row) and out_dir/summary.json.
 Classes in the human labels: helmet, head, person. Predicted class ids use the same order.
 """
@@ -9,7 +9,8 @@ from PIL import Image, ImageDraw
 
 samples = {Path(s["filepath"]).stem: s for s in json.load(open(sys.argv[1]))["samples"]}
 pred_dir, out = Path(sys.argv[2]), Path(sys.argv[3])
-IOU = float(sys.argv[4]) if len(sys.argv) > 4 else 0.5
+images_dir = Path(sys.argv[4])
+IOU = float(sys.argv[5]) if len(sys.argv) > 5 else 0.5
 classes = ["helmet", "head", "person"]
 out.mkdir(parents=True, exist_ok=True)
 
@@ -47,7 +48,7 @@ def sheet(items, path, size=96, per_row=8, limit=64):
     rows = (min(len(items), limit) + per_row - 1) // per_row
     img = Image.new("RGB", (per_row * size, rows * size), "white")
     for k, (stem, b, _, _) in enumerate(items[:limit]):
-        src = Image.open(samples[stem]["filepath"]).convert("RGB")
+        src = Image.open(next(images_dir.glob(stem + ".*"))).convert("RGB")
         W, H = src.size
         bw, bh = (b[2] - b[0]) * W, (b[3] - b[1]) * H
         m = 0.25
