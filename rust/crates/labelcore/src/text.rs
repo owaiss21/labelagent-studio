@@ -42,9 +42,7 @@ pub fn encode(tok: &Tokenizer, prompt: &str) -> Result<TextInputs> {
                 }
                 pos[r] = (r - prev - 1) as i64;
             }
-            for t in prev + 1..i {
-                phrase_of_token[t] = ph;
-            }
+            phrase_of_token[prev + 1..i].fill(ph);
             ph += 1;
         }
         prev = i;

@@ -23,10 +23,7 @@ pub struct Segment {
 
 impl Segmenter {
     pub fn new(env: &Environment, encoder: &Path, decoder: &Path) -> Result<Self> {
-        Ok(Self {
-            enc: crate::session_builder(env)?.commit_from_file(encoder)?,
-            dec: crate::session_builder(env)?.commit_from_file(decoder)?,
-        })
+        Ok(Self { enc: crate::session_builder(env)?.commit_from_file(encoder)?, dec: crate::session_builder(env)?.commit_from_file(decoder)? })
     }
 
     /// Encoder input for an image: 1024x1024 squash-resize, ImageNet normalisation, CHW.
@@ -276,8 +273,8 @@ fn dp(pts: &[(i32, i32)], eps: f64, out: &mut Vec<(i32, i32)>) {
     }
     let (a, b) = (pts[0], pts[n - 1]);
     let (mut imax, mut dmax) = (0usize, -1.0f64);
-    for i in 1..n - 1 {
-        let d = dist_to_line(pts[i], a, b);
+    for (i, &p) in pts.iter().enumerate().take(n - 1).skip(1) {
+        let d = dist_to_line(p, a, b);
         if d > dmax {
             dmax = d;
             imax = i;

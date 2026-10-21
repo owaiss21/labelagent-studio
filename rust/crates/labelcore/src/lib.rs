@@ -7,7 +7,10 @@ pub mod segment;
 pub mod text;
 
 use anyhow::Result;
-use ort::{environment::Environment, session::{builder::SessionBuilder, Session}};
+use ort::{
+    environment::Environment,
+    session::{builder::SessionBuilder, Session},
+};
 
 /// Session builder honouring `LABEL_EP=cuda` (GPU) or the default CPU provider.
 pub fn session_builder(env: &Environment) -> Result<SessionBuilder> {

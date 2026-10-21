@@ -143,16 +143,25 @@ fn main() -> Result<()> {
                 std::fs::write(out.join("yolo").join(format!("{stem}.txt")), export::yolo_hbb(ann, &classes))?;
             }
             std::fs::write(out.join("coco_detection.json"), export::coco_detection(&anns, &classes, "labelcli", env!("CARGO_PKG_VERSION"), &today()))?;
-            std::fs::write(out.join("classes.txt"), classes.join("
-") + "
-")?;
-            println!("{}", json!({"images": files.len(), "objects": anns.iter().map(|a| a.shapes.len()).sum::<usize>(), "seconds": t_all.elapsed().as_secs_f64()}));
+            std::fs::write(
+                out.join("classes.txt"),
+                classes.join(
+                    "
+",
+                ) + "
+",
+            )?;
+            println!(
+                "{}",
+                json!({"images": files.len(), "objects": anns.iter().map(|a| a.shapes.len()).sum::<usize>(), "seconds": t_all.elapsed().as_secs_f64()})
+            );
         }
         Some("export-app") if a.len() == 5 => {
             let classes: Vec<String> = std::fs::read_to_string(&a[3])?.lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect();
             let out = PathBuf::from(&a[4]);
             std::fs::create_dir_all(out.join("yolo"))?;
-            let mut paths: Vec<PathBuf> = std::fs::read_dir(&a[2])?.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.extension().and_then(|e| e.to_str()) == Some("json")).collect();
+            let mut paths: Vec<PathBuf> =
+                std::fs::read_dir(&a[2])?.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.extension().and_then(|e| e.to_str()) == Some("json")).collect();
             paths.sort();
             let mut anns = Vec::new();
             for p in &paths {
@@ -163,10 +172,20 @@ fn main() -> Result<()> {
                         continue;
                     }
                     let pt = |i: usize, j: usize| s["points"][i][j].as_f64().unwrap_or(0.0) as f32;
-                    shapes.push(Shape { label: s["label"].as_str().unwrap_or("").to_string(), score: s["score"].as_f64().unwrap_or(0.0), bbox: [pt(0, 0), pt(0, 1), pt(2, 0), pt(2, 1)], polygon: None });
+                    shapes.push(Shape {
+                        label: s["label"].as_str().unwrap_or("").to_string(),
+                        score: s["score"].as_f64().unwrap_or(0.0),
+                        bbox: [pt(0, 0), pt(0, 1), pt(2, 0), pt(2, 1)],
+                        polygon: None,
+                    });
                 }
                 let name = v["imagePath"].as_str().unwrap_or("").to_string();
-                let ann = ImageAnn { file_name: name.clone(), width: v["imageWidth"].as_u64().unwrap_or(0) as usize, height: v["imageHeight"].as_u64().unwrap_or(0) as usize, shapes };
+                let ann = ImageAnn {
+                    file_name: name.clone(),
+                    width: v["imageWidth"].as_u64().unwrap_or(0) as usize,
+                    height: v["imageHeight"].as_u64().unwrap_or(0) as usize,
+                    shapes,
+                };
                 let stem = name.rsplit_once('.').map(|x| x.0.to_string()).unwrap_or(name.clone());
                 std::fs::write(out.join("yolo").join(format!("{stem}.txt")), export::yolo_hbb(&ann, &classes))?;
                 anns.push(ann);

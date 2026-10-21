@@ -1,6 +1,8 @@
 //! Label Studio: a lightweight desktop labeller. Browse a folder, draw and edit boxes, auto-label from a phrase,
 //! run the agent from one sentence, save YOLO + JSON.
-use eframe::egui::{self, Align, Align2, Color32, CursorIcon, FontId, Key, Layout, PointerButton, Pos2, Rect, RichText, Rounding, Sense, Stroke, TextStyle, TextureHandle, Vec2};
+use eframe::egui::{
+    self, Align, Align2, Color32, CursorIcon, FontId, Key, Layout, PointerButton, Pos2, Rect, RichText, Rounding, Sense, Stroke, TextStyle, TextureHandle, Vec2,
+};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -16,7 +18,8 @@ const BORDER: Color32 = Color32::from_rgb(46, 46, 60);
 const ACCENT: Color32 = Color32::from_rgb(122, 66, 240);
 const TEXT: Color32 = Color32::from_rgb(234, 234, 242);
 const MUTED: Color32 = Color32::from_rgb(152, 152, 170);
-const PALETTE: [(u8, u8, u8); 8] = [(255, 99, 110), (52, 211, 130), (84, 160, 255), (255, 178, 64), (176, 108, 240), (34, 204, 204), (255, 110, 200), (170, 210, 60)];
+const PALETTE: [(u8, u8, u8); 8] =
+    [(255, 99, 110), (52, 211, 130), (84, 160, 255), (255, 178, 64), (176, 108, 240), (34, 204, 204), (255, 110, 200), (170, 210, 60)];
 
 fn apply_theme(ctx: &egui::Context) {
     let mut v = egui::Visuals::dark();
@@ -25,16 +28,18 @@ fn apply_theme(ctx: &egui::Context) {
     v.extreme_bg_color = BG;
     v.faint_bg_color = PANEL2;
     v.selection.bg_fill = ACCENT;
-    v.selection.stroke = Stroke::new(1.0, Color32::WHITE);
+    v.selection.stroke = Stroke::new(1.0_f32, Color32::WHITE);
     v.window_rounding = Rounding::same(10.0);
     v.widgets.noninteractive.bg_fill = PANEL;
-    v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, BORDER);
-    v.widgets.noninteractive.fg_stroke = Stroke::new(1.0, TEXT);
-    for (w, fill, stroke) in [(&mut v.widgets.inactive, PANEL2, BORDER), (&mut v.widgets.hovered, HOVER, Color32::from_rgb(78, 78, 100)), (&mut v.widgets.active, ACCENT, ACCENT)] {
+    v.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, BORDER);
+    v.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, TEXT);
+    for (w, fill, stroke) in
+        [(&mut v.widgets.inactive, PANEL2, BORDER), (&mut v.widgets.hovered, HOVER, Color32::from_rgb(78, 78, 100)), (&mut v.widgets.active, ACCENT, ACCENT)]
+    {
         w.bg_fill = fill;
         w.weak_bg_fill = fill;
-        w.bg_stroke = Stroke::new(1.0, stroke);
-        w.fg_stroke = Stroke::new(1.0, TEXT);
+        w.bg_stroke = Stroke::new(1.0_f32, stroke);
+        w.fg_stroke = Stroke::new(1.0_f32, TEXT);
         w.rounding = Rounding::same(7.0);
     }
     ctx.set_visuals(v);
@@ -81,11 +86,17 @@ enum Icon {
 
 fn tool_button(ui: &mut egui::Ui, icon: Icon, selected: bool, tip: &str) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(44.0), Sense::click());
-    let fill = if selected { ACCENT } else if resp.hovered() { HOVER } else { Color32::TRANSPARENT };
+    let fill = if selected {
+        ACCENT
+    } else if resp.hovered() {
+        HOVER
+    } else {
+        Color32::TRANSPARENT
+    };
     ui.painter().rect_filled(rect, 9.0, fill);
     let c = rect.center();
     let col = if selected { Color32::WHITE } else { TEXT };
-    let st = Stroke::new(1.8, col);
+    let st = Stroke::new(1.8_f32, col);
     let p = ui.painter();
     let at = |x: f32, y: f32| c + Vec2::new(x, y);
     match icon {
@@ -119,7 +130,7 @@ fn tool_button(ui: &mut egui::Ui, icon: Icon, selected: bool, tip: &str) -> egui
             }
         }
         Icon::Smart => {
-            p.line_segment([at(-9.0, 9.0), at(3.0, -3.0)], Stroke::new(2.6, col));
+            p.line_segment([at(-9.0, 9.0), at(3.0, -3.0)], Stroke::new(2.6_f32, col));
             for (dx, dy) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
                 p.line_segment([at(7.0, -7.0), at(7.0 + dx * 5.0, -7.0 + dy * 5.0)], st);
             }
@@ -204,11 +215,44 @@ struct Kp {
 
 /// The COCO person skeleton used by the pose tool.
 const POSE_NAMES: [&str; 17] = [
-    "nose", "left_eye", "right_eye", "left_ear", "right_ear", "left_shoulder", "right_shoulder", "left_elbow", "right_elbow", "left_wrist", "right_wrist", "left_hip", "right_hip", "left_knee",
-    "right_knee", "left_ankle", "right_ankle",
+    "nose",
+    "left_eye",
+    "right_eye",
+    "left_ear",
+    "right_ear",
+    "left_shoulder",
+    "right_shoulder",
+    "left_elbow",
+    "right_elbow",
+    "left_wrist",
+    "right_wrist",
+    "left_hip",
+    "right_hip",
+    "left_knee",
+    "right_knee",
+    "left_ankle",
+    "right_ankle",
 ];
 const POSE_EDGES: [(usize, usize); 19] = [
-    (15, 13), (13, 11), (16, 14), (14, 12), (11, 12), (5, 11), (6, 12), (5, 6), (5, 7), (6, 8), (7, 9), (8, 10), (1, 2), (0, 1), (0, 2), (1, 3), (2, 4), (3, 5), (4, 6),
+    (15, 13),
+    (13, 11),
+    (16, 14),
+    (14, 12),
+    (11, 12),
+    (5, 11),
+    (6, 12),
+    (5, 6),
+    (5, 7),
+    (6, 8),
+    (7, 9),
+    (8, 10),
+    (1, 2),
+    (0, 1),
+    (0, 2),
+    (1, 3),
+    (2, 4),
+    (3, 5),
+    (4, 6),
 ];
 
 impl Shape {
@@ -280,7 +324,8 @@ fn triangulate(p: &[Pos2]) -> Vec<[usize; 3]> {
             if cross(a, b, c) <= 0.0 {
                 continue;
             }
-            let blocked = idx.iter().any(|&j| j != ia && j != ib && j != ic && cross(a, b, p[j]) >= 0.0 && cross(b, c, p[j]) >= 0.0 && cross(c, a, p[j]) >= 0.0);
+            let blocked =
+                idx.iter().any(|&j| j != ia && j != ib && j != ic && cross(a, b, p[j]) >= 0.0 && cross(b, c, p[j]) >= 0.0 && cross(c, a, p[j]) >= 0.0);
             if blocked {
                 continue;
             }
@@ -654,7 +699,7 @@ impl App {
         let work = home.join("work");
         let folder = PathBuf::from(self.folder_text.trim());
         let out = folder.join("_labelgui_out");
-        let mut phrases: Vec<String> = self.prompt.split(|c| c == '.' || c == ',').map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty()).collect();
+        let mut phrases: Vec<String> = self.prompt.split(['.', ',']).map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty()).collect();
         phrases.dedup();
         if phrases.is_empty() || self.images.is_empty() {
             self.status = "Open a folder and type what to label.".into();
@@ -666,7 +711,10 @@ impl App {
             ("-".to_string(), "-".to_string())
         } else {
             let dir = work.join("sam2models");
-            (dir.join(format!("sam2.1_hiera_{}.encoder.onnx", SAM_SIZES[self.sam])).display().to_string(), dir.join(format!("sam2.1_hiera_{}.decoder.onnx", SAM_SIZES[self.sam])).display().to_string())
+            (
+                dir.join(format!("sam2.1_hiera_{}.encoder.onnx", SAM_SIZES[self.sam])).display().to_string(),
+                dir.join(format!("sam2.1_hiera_{}.decoder.onnx", SAM_SIZES[self.sam])).display().to_string(),
+            )
         };
         let capi = home.join("ortgpu13/onnxruntime/capi");
         let ld = format!("{}:{}:{}", home.join("ortgpu13/nvidia/cu13/lib").display(), home.join("ortgpu13/nvidia/cudnn/lib").display(), capi.display());
@@ -768,7 +816,14 @@ impl App {
                 let label = classes.get(v[0] as usize).cloned().unwrap_or_else(|| format!("class{}", v[0]));
                 self.class_index(&label);
                 let (cx, cy, bw, bh) = (v[1] * w, v[2] * h, v[3] * w, v[4] * h);
-                list.push(Shape { label, pts: rect_pts(Rect::from_min_max(Pos2::new(cx - bw / 2.0, cy - bh / 2.0), Pos2::new(cx + bw / 2.0, cy + bh / 2.0))), poly: false, obb: false, kps: Vec::new(), score: None });
+                list.push(Shape {
+                    label,
+                    pts: rect_pts(Rect::from_min_max(Pos2::new(cx - bw / 2.0, cy - bh / 2.0), Pos2::new(cx + bw / 2.0, cy + bh / 2.0))),
+                    poly: false,
+                    obb: false,
+                    kps: Vec::new(),
+                    score: None,
+                });
             }
             n += list.len();
             self.shapes.insert(i, list);
@@ -823,7 +878,8 @@ impl App {
                     "segmentation": [ring.iter().flat_map(|p| [p.x, p.y]).collect::<Vec<f32>>()]
                 });
                 if !s.kps.is_empty() {
-                    ann["keypoints"] = serde_json::json!(s.kps.iter().flat_map(|k| if k.v > 0 { [k.p.x, k.p.y, k.v as f32] } else { [0.0, 0.0, 0.0] }).collect::<Vec<f32>>());
+                    ann["keypoints"] =
+                        serde_json::json!(s.kps.iter().flat_map(|k| if k.v > 0 { [k.p.x, k.p.y, k.v as f32] } else { [0.0, 0.0, 0.0] }).collect::<Vec<f32>>());
                     ann["num_keypoints"] = serde_json::json!(s.kps.iter().filter(|k| k.v > 0).count());
                     // YOLO-pose: class, box, then x y visibility for every keypoint
                     yp += &format!("{} {:.6} {:.6} {:.6} {:.6}", ci, b.center().x / w, b.center().y / h, b.width() / w, b.height() / h);
@@ -840,11 +896,26 @@ impl App {
                     }
                 }
                 coco_anns.push(ann);
-                let pts_json: Vec<[f32; 2]> = if s.kps.is_empty() { s.pts.iter().map(|p| [p.x, p.y]).collect() } else { s.kps.iter().map(|k| [k.p.x, k.p.y]).collect() };
-                let kind = if !s.kps.is_empty() { "keypoints" } else if s.obb { "rotation" } else if s.poly { "polygon" } else { "rectangle" };
+                let pts_json: Vec<[f32; 2]> =
+                    if s.kps.is_empty() { s.pts.iter().map(|p| [p.x, p.y]).collect() } else { s.kps.iter().map(|k| [k.p.x, k.p.y]).collect() };
+                let kind = if !s.kps.is_empty() {
+                    "keypoints"
+                } else if s.obb {
+                    "rotation"
+                } else if s.poly {
+                    "polygon"
+                } else {
+                    "rectangle"
+                };
                 shapes.push(serde_json::json!({"label": s.label, "score": s.score, "points": pts_json, "shape_type": kind, "visibility": s.kps.iter().map(|k| k.v).collect::<Vec<u8>>()}));
                 // oriented boxes: four corners of the rotated box, the polygon's smallest rotated rectangle, or the plain box
-                let corners: Vec<Pos2> = if s.obb { s.pts.clone() } else if s.poly { min_area_rect(&s.pts) } else { rect_pts(b) };
+                let corners: Vec<Pos2> = if s.obb {
+                    s.pts.clone()
+                } else if s.poly {
+                    min_area_rect(&s.pts)
+                } else {
+                    rect_pts(b)
+                };
                 yo += &format!("{ci}");
                 for p in &corners {
                     yo += &format!(" {:.6} {:.6}", (p.x / w).clamp(0.0, 1.0), (p.y / h).clamp(0.0, 1.0));
@@ -861,7 +932,13 @@ impl App {
             let _ = std::fs::write(odir.join(format!("{stem}.txt")), yo);
             let _ = std::fs::write(tdir.join(format!("{stem}.txt")), dota);
             let _ = std::fs::write(pdir.join(format!("{stem}.txt")), yp);
-            let _ = std::fs::write(jdir.join(format!("{stem}.json")), serde_json::to_string_pretty(&serde_json::json!({"imagePath": img.file_name().and_then(|n| n.to_str()), "imageWidth": w, "imageHeight": h, "shapes": shapes})).unwrap_or_default());
+            let _ = std::fs::write(
+                jdir.join(format!("{stem}.json")),
+                serde_json::to_string_pretty(
+                    &serde_json::json!({"imagePath": img.file_name().and_then(|n| n.to_str()), "imageWidth": w, "imageHeight": h, "shapes": shapes}),
+                )
+                .unwrap_or_default(),
+            );
         }
         let categories: Vec<_> = self
             .classes
@@ -1190,7 +1267,17 @@ impl eframe::App for App {
                 if i.key_pressed(Key::Minus) {
                     zoom_key = -1;
                 }
-                for (k, n) in [(Key::Num1, 0), (Key::Num2, 1), (Key::Num3, 2), (Key::Num4, 3), (Key::Num5, 4), (Key::Num6, 5), (Key::Num7, 6), (Key::Num8, 7), (Key::Num9, 8)] {
+                for (k, n) in [
+                    (Key::Num1, 0),
+                    (Key::Num2, 1),
+                    (Key::Num3, 2),
+                    (Key::Num4, 3),
+                    (Key::Num5, 4),
+                    (Key::Num6, 5),
+                    (Key::Num7, 6),
+                    (Key::Num8, 7),
+                    (Key::Num9, 8),
+                ] {
                     if i.key_pressed(k) {
                         class_key = Some(n);
                     }
@@ -1311,7 +1398,8 @@ impl eframe::App for App {
         }
 
         let n_images = self.images.len();
-        let counts: Vec<usize> = self.classes.iter().map(|c| self.shapes.get(&self.cur).map(|l| l.iter().filter(|s| &s.label == c).count()).unwrap_or(0)).collect();
+        let counts: Vec<usize> =
+            self.classes.iter().map(|c| self.shapes.get(&self.cur).map(|l| l.iter().filter(|s| &s.label == c).count()).unwrap_or(0)).collect();
         let mut go_to: Option<usize> = None;
         let mut do_save = false;
         let mut do_open = false;
@@ -1322,118 +1410,142 @@ impl eframe::App for App {
         self.hover_shape = None;
 
         // header
-        egui::TopBottomPanel::top("header").exact_height(54.0).frame(egui::Frame::none().fill(PANEL).inner_margin(egui::Margin::symmetric(16.0, 0.0)).stroke(Stroke::new(1.0, BORDER))).show(ctx, |ui| {
-            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                ui.label(RichText::new("Label Studio").size(17.0).strong().color(TEXT));
-                ui.add_space(14.0);
-                let r = ui.add(egui::TextEdit::singleline(&mut self.folder_text).hint_text("Path to a folder of images").desired_width(320.0).margin(Vec2::new(10.0, 7.0)));
-                if ui.button("Open").clicked() || (r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter))) {
-                    do_open = true;
-                }
-                ui.add_space(10.0);
-                if ui.add_enabled(n_images > 0, egui::Button::new("‹")).clicked() {
-                    go_to = Some((self.cur + n_images - 1) % n_images.max(1));
-                }
-                ui.label(RichText::new(format!("{} / {}", if n_images == 0 { 0 } else { self.cur + 1 }, n_images)).strong());
-                if ui.add_enabled(n_images > 0, egui::Button::new("›")).clicked() {
-                    go_to = Some((self.cur + 1) % n_images.max(1));
-                }
-                if let Some(p) = self.images.get(self.cur) {
-                    ui.label(RichText::new(p.file_name().and_then(|n| n.to_str()).unwrap_or("")).color(MUTED));
-                }
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if primary(ui, "Save", n_images > 0).clicked() {
-                        do_save = true;
+        egui::TopBottomPanel::top("header")
+            .exact_height(54.0)
+            .frame(egui::Frame::none().fill(PANEL).inner_margin(egui::Margin::symmetric(16.0, 0.0)).stroke(Stroke::new(1.0_f32, BORDER)))
+            .show(ctx, |ui| {
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    ui.label(RichText::new("Label Studio").size(17.0).strong().color(TEXT));
+                    ui.add_space(14.0);
+                    let r = ui.add(
+                        egui::TextEdit::singleline(&mut self.folder_text)
+                            .hint_text("Path to a folder of images")
+                            .desired_width(320.0)
+                            .margin(Vec2::new(10.0, 7.0)),
+                    );
+                    if ui.button("Open").clicked() || (r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter))) {
+                        do_open = true;
                     }
-                    if !self.status.is_empty() {
-                        ui.label(RichText::new(&self.status).size(13.0).color(MUTED));
+                    ui.add_space(10.0);
+                    if ui.add_enabled(n_images > 0, egui::Button::new("‹")).clicked() {
+                        go_to = Some((self.cur + n_images - 1) % n_images.max(1));
                     }
+                    ui.label(RichText::new(format!("{} / {}", if n_images == 0 { 0 } else { self.cur + 1 }, n_images)).strong());
+                    if ui.add_enabled(n_images > 0, egui::Button::new("›")).clicked() {
+                        go_to = Some((self.cur + 1) % n_images.max(1));
+                    }
+                    if let Some(p) = self.images.get(self.cur) {
+                        ui.label(RichText::new(p.file_name().and_then(|n| n.to_str()).unwrap_or("")).color(MUTED));
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if primary(ui, "Save", n_images > 0).clicked() {
+                            do_save = true;
+                        }
+                        if !self.status.is_empty() {
+                            ui.label(RichText::new(&self.status).size(13.0).color(MUTED));
+                        }
+                    });
                 });
             });
-        });
 
         // filmstrip
-        egui::TopBottomPanel::bottom("strip").exact_height(108.0).frame(egui::Frame::none().fill(PANEL).inner_margin(egui::Margin::symmetric(12.0, 10.0)).stroke(Stroke::new(1.0, BORDER))).show(ctx, |ui| {
-            let mut to_load: Vec<usize> = vec![];
-            egui::ScrollArea::horizontal().id_salt("strip").auto_shrink([false, false]).show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    for i in 0..n_images {
-                        let (rect, resp) = ui.allocate_exact_size(Vec2::splat(82.0), Sense::click());
-                        if ui.is_rect_visible(rect) {
-                            ui.painter().rect_filled(rect, 6.0, PANEL2);
-                            if let Some(t) = self.thumbs.get(&i) {
-                                ui.painter().image(t.id(), rect.shrink(2.0), Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
-                            } else {
-                                to_load.push(i);
+        egui::TopBottomPanel::bottom("strip")
+            .exact_height(108.0)
+            .frame(egui::Frame::none().fill(PANEL).inner_margin(egui::Margin::symmetric(12.0, 10.0)).stroke(Stroke::new(1.0_f32, BORDER)))
+            .show(ctx, |ui| {
+                let mut to_load: Vec<usize> = vec![];
+                egui::ScrollArea::horizontal().id_salt("strip").auto_shrink([false, false]).show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        for i in 0..n_images {
+                            let (rect, resp) = ui.allocate_exact_size(Vec2::splat(82.0), Sense::click());
+                            if ui.is_rect_visible(rect) {
+                                ui.painter().rect_filled(rect, 6.0, PANEL2);
+                                if let Some(t) = self.thumbs.get(&i) {
+                                    ui.painter().image(t.id(), rect.shrink(2.0), Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
+                                } else {
+                                    to_load.push(i);
+                                }
+                                let n = self.shapes.get(&i).map(|l| l.len()).unwrap_or(0);
+                                if n > 0 {
+                                    let chip = Rect::from_min_size(rect.right_bottom() - Vec2::new(26.0, 20.0), Vec2::new(24.0, 18.0));
+                                    ui.painter().rect_filled(chip, 5.0, Color32::from_black_alpha(190));
+                                    ui.painter().text(chip.center(), Align2::CENTER_CENTER, n.to_string(), FontId::proportional(11.0), Color32::WHITE);
+                                }
+                                let stroke = if i == self.cur {
+                                    Stroke::new(2.5_f32, ACCENT)
+                                } else if resp.hovered() {
+                                    Stroke::new(1.5_f32, MUTED)
+                                } else {
+                                    Stroke::new(1.0_f32, BORDER)
+                                };
+                                ui.painter().rect_stroke(rect, 6.0, stroke);
                             }
-                            let n = self.shapes.get(&i).map(|l| l.len()).unwrap_or(0);
-                            if n > 0 {
-                                let chip = Rect::from_min_size(rect.right_bottom() - Vec2::new(26.0, 20.0), Vec2::new(24.0, 18.0));
-                                ui.painter().rect_filled(chip, 5.0, Color32::from_black_alpha(190));
-                                ui.painter().text(chip.center(), Align2::CENTER_CENTER, n.to_string(), FontId::proportional(11.0), Color32::WHITE);
+                            if i == self.cur && self.scroll_strip {
+                                resp.scroll_to_me(Some(Align::Center));
                             }
-                            let stroke = if i == self.cur { Stroke::new(2.5, ACCENT) } else if resp.hovered() { Stroke::new(1.5, MUTED) } else { Stroke::new(1.0, BORDER) };
-                            ui.painter().rect_stroke(rect, 6.0, stroke);
+                            if resp.clicked() {
+                                go_to = Some(i);
+                            }
                         }
-                        if i == self.cur && self.scroll_strip {
-                            resp.scroll_to_me(Some(Align::Center));
-                        }
-                        if resp.clicked() {
-                            go_to = Some(i);
-                        }
-                    }
+                    });
                 });
+                self.scroll_strip = false;
+                for i in to_load.into_iter().take(4) {
+                    self.load_thumb(ctx, i);
+                }
+                if self.thumbs.len() < n_images {
+                    ctx.request_repaint();
+                }
             });
-            self.scroll_strip = false;
-            for i in to_load.into_iter().take(4) {
-                self.load_thumb(ctx, i);
-            }
-            if self.thumbs.len() < n_images {
-                ctx.request_repaint();
-            }
-        });
 
         // tool rail
-        egui::SidePanel::left("rail").exact_width(68.0).resizable(false).frame(egui::Frame::none().fill(PANEL).inner_margin(egui::Margin::symmetric(11.0, 14.0)).stroke(Stroke::new(1.0, BORDER))).show(ctx, |ui| {
-            ui.spacing_mut().item_spacing.y = 6.0;
-            if tool_button(ui, Icon::Select, self.tool == Tool::Select, "Select and edit (V)").clicked() {
-                self.tool = Tool::Select;
-            }
-            if tool_button(ui, Icon::Box, self.tool == Tool::Box, "Draw box (B)").clicked() {
-                self.tool = Tool::Box;
-            }
-            if tool_button(ui, Icon::Obb, self.tool == Tool::Obb, "Draw rotated box (R), rotate with the round handle, O converts the selection").clicked() {
-                self.tool = Tool::Obb;
-            }
-            if tool_button(ui, Icon::Polygon, self.tool == Tool::Polygon, "Draw polygon (P)").clicked() {
-                self.tool = Tool::Polygon;
-            }
-            if tool_button(ui, Icon::Smart, self.tool == Tool::Smart, "Smart select with the segmentation model (S)").clicked() {
-                self.tool = Tool::Smart;
-            }
-            if tool_button(ui, Icon::Pose, self.tool == Tool::Pose, "Pose keypoints (K): click each joint in order, right-click for hidden, N to skip").clicked() {
-                self.tool = Tool::Pose;
-            }
-            if tool_button(ui, Icon::Pan, self.tool == Tool::Pan, "Pan (H)").clicked() {
-                self.tool = Tool::Pan;
-            }
-            ui.add_space(10.0);
-            ui.separator();
-            ui.add_space(4.0);
-            if tool_button(ui, Icon::ZoomIn, false, "Zoom in (+)").clicked() {
-                zoom_btn = 1;
-            }
-            if tool_button(ui, Icon::ZoomOut, false, "Zoom out (-)").clicked() {
-                zoom_btn = -1;
-            }
-            if tool_button(ui, Icon::Fit, false, "Fit to view (F)").clicked() {
-                do_fit = true;
-            }
-        });
+        egui::SidePanel::left("rail")
+            .exact_width(68.0)
+            .resizable(false)
+            .frame(egui::Frame::none().fill(PANEL).inner_margin(egui::Margin::symmetric(11.0, 14.0)).stroke(Stroke::new(1.0_f32, BORDER)))
+            .show(ctx, |ui| {
+                ui.spacing_mut().item_spacing.y = 6.0;
+                if tool_button(ui, Icon::Select, self.tool == Tool::Select, "Select and edit (V)").clicked() {
+                    self.tool = Tool::Select;
+                }
+                if tool_button(ui, Icon::Box, self.tool == Tool::Box, "Draw box (B)").clicked() {
+                    self.tool = Tool::Box;
+                }
+                if tool_button(ui, Icon::Obb, self.tool == Tool::Obb, "Draw rotated box (R), rotate with the round handle, O converts the selection").clicked()
+                {
+                    self.tool = Tool::Obb;
+                }
+                if tool_button(ui, Icon::Polygon, self.tool == Tool::Polygon, "Draw polygon (P)").clicked() {
+                    self.tool = Tool::Polygon;
+                }
+                if tool_button(ui, Icon::Smart, self.tool == Tool::Smart, "Smart select with the segmentation model (S)").clicked() {
+                    self.tool = Tool::Smart;
+                }
+                if tool_button(ui, Icon::Pose, self.tool == Tool::Pose, "Pose keypoints (K): click each joint in order, right-click for hidden, N to skip")
+                    .clicked()
+                {
+                    self.tool = Tool::Pose;
+                }
+                if tool_button(ui, Icon::Pan, self.tool == Tool::Pan, "Pan (H)").clicked() {
+                    self.tool = Tool::Pan;
+                }
+                ui.add_space(10.0);
+                ui.separator();
+                ui.add_space(4.0);
+                if tool_button(ui, Icon::ZoomIn, false, "Zoom in (+)").clicked() {
+                    zoom_btn = 1;
+                }
+                if tool_button(ui, Icon::ZoomOut, false, "Zoom out (-)").clicked() {
+                    zoom_btn = -1;
+                }
+                if tool_button(ui, Icon::Fit, false, "Fit to view (F)").clicked() {
+                    do_fit = true;
+                }
+            });
 
         // right sidebar
-        egui::SidePanel::right("side").exact_width(332.0).resizable(false).frame(egui::Frame::none().fill(PANEL).inner_margin(egui::Margin::same(14.0)).stroke(Stroke::new(1.0, BORDER))).show(ctx, |ui| {
+        egui::SidePanel::right("side").exact_width(332.0).resizable(false).frame(egui::Frame::none().fill(PANEL).inner_margin(egui::Margin::same(14.0)).stroke(Stroke::new(1.0_f32, BORDER))).show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
                 for (t, name) in [(Tab::Annotate, "Annotate"), (Tab::Auto, "Auto-label"), (Tab::Agent, "Agent")] {
@@ -1453,7 +1565,7 @@ impl eframe::App for App {
                         let active = i == self.active;
                         if active {
                             ui.painter().rect_filled(rect, 8.0, ACCENT.gamma_multiply(0.28));
-                            ui.painter().rect_stroke(rect, 8.0, Stroke::new(1.0, ACCENT));
+                            ui.painter().rect_stroke(rect, 8.0, Stroke::new(1.0_f32, ACCENT));
                         } else if resp.hovered() {
                             ui.painter().rect_filled(rect, 8.0, PANEL2);
                         }
@@ -1586,8 +1698,20 @@ impl eframe::App for App {
         egui::CentralPanel::default().frame(egui::Frame::none().fill(BG)).show(ctx, |ui| {
             let (rect, resp) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
             let Some(tex) = self.tex.clone() else {
-                ui.painter().text(rect.center() - Vec2::new(0.0, 12.0), Align2::CENTER_CENTER, "Open a folder of images to start", FontId::proportional(20.0), TEXT);
-                ui.painter().text(rect.center() + Vec2::new(0.0, 16.0), Align2::CENTER_CENTER, "Type a path in the header and press Open", FontId::proportional(14.0), MUTED);
+                ui.painter().text(
+                    rect.center() - Vec2::new(0.0, 12.0),
+                    Align2::CENTER_CENTER,
+                    "Open a folder of images to start",
+                    FontId::proportional(20.0),
+                    TEXT,
+                );
+                ui.painter().text(
+                    rect.center() + Vec2::new(0.0, 16.0),
+                    Align2::CENTER_CENTER,
+                    "Type a path in the header and press Open",
+                    FontId::proportional(14.0),
+                    MUTED,
+                );
                 return;
             };
             if resp.hovered() {
@@ -1862,22 +1986,44 @@ impl eframe::App for App {
                     let col = class_color(&self.classes, &s.label);
                     let sel = self.selected == Some(i);
                     let hov = self.hover_shape == Some(i);
-                    let stroke = Stroke::new(if sel || hov { 3.0 } else { 2.0 }, col);
+                    let stroke = Stroke::new(if sel || hov { 3.0 } else { 2.0_f32 }, col);
                     let b = Rect::from_min_max(to_screen(s.bbox().min), to_screen(s.bbox().max));
                     if s.poly {
                         let pts: Vec<Pos2> = s.pts.iter().map(|p| to_screen(*p)).collect();
-                        fill_polygon(&painter, &pts, col.gamma_multiply(if sel { 0.28 } else if hov { 0.2 } else { 0.1 }));
+                        fill_polygon(
+                            &painter,
+                            &pts,
+                            col.gamma_multiply(if sel {
+                                0.28
+                            } else if hov {
+                                0.2
+                            } else {
+                                0.1
+                            }),
+                        );
                         painter.add(egui::Shape::closed_line(pts, stroke));
                     } else {
                         let faint = if s.kps.is_empty() { 1.0 } else { 0.35 };
-                        painter.rect_filled(b, 2.0, col.gamma_multiply(if sel { 0.22 } else if hov { 0.16 } else { 0.07 } * faint));
+                        painter.rect_filled(
+                            b,
+                            2.0,
+                            col.gamma_multiply(
+                                if sel {
+                                    0.22
+                                } else if hov {
+                                    0.16
+                                } else {
+                                    0.07
+                                } * faint,
+                            ),
+                        );
                         painter.rect_stroke(b, 2.0, Stroke::new(stroke.width * if s.kps.is_empty() { 1.0 } else { 0.6 }, col));
                     }
                     if !s.kps.is_empty() {
                         for (a, bb) in POSE_EDGES {
                             if let (Some(ka), Some(kb)) = (s.kps.get(a), s.kps.get(bb)) {
                                 if ka.v > 0 && kb.v > 0 {
-                                    painter.line_segment([to_screen(ka.p), to_screen(kb.p)], Stroke::new(2.0, col));
+                                    painter.line_segment([to_screen(ka.p), to_screen(kb.p)], Stroke::new(2.0_f32, col));
                                 }
                             }
                         }
@@ -1885,9 +2031,9 @@ impl eframe::App for App {
                             let q = to_screen(kp.p);
                             if kp.v == 2 {
                                 painter.circle_filled(q, 4.5, col);
-                                painter.circle_stroke(q, 4.5, Stroke::new(1.5, Color32::WHITE));
+                                painter.circle_stroke(q, 4.5, Stroke::new(1.5_f32, Color32::WHITE));
                             } else {
-                                painter.circle_stroke(q, 4.5, Stroke::new(2.0, col));
+                                painter.circle_stroke(q, 4.5, Stroke::new(2.0_f32, col));
                             }
                         }
                     }
@@ -1900,25 +2046,35 @@ impl eframe::App for App {
                     painter.rect_filled(chip, 4.0, col);
                     painter.galley(chip.min + Vec2::new(5.0, 2.0), galley, Color32::BLACK);
                     if sel && s.kps.is_empty() {
-                        let handles: Vec<Pos2> = if s.poly { s.pts.iter().map(|p| to_screen(*p)).collect() } else { vec![b.left_top(), b.right_top(), b.right_bottom(), b.left_bottom()] };
-                        let size = if s.poly && s.pts.len() > 24 { 4.0 } else if s.poly { 7.0 } else { 9.0 };
+                        let handles: Vec<Pos2> = if s.poly {
+                            s.pts.iter().map(|p| to_screen(*p)).collect()
+                        } else {
+                            vec![b.left_top(), b.right_top(), b.right_bottom(), b.left_bottom()]
+                        };
+                        let size = if s.poly && s.pts.len() > 24 {
+                            4.0
+                        } else if s.poly {
+                            7.0
+                        } else {
+                            9.0
+                        };
                         for c in handles {
                             painter.rect_filled(Rect::from_center_size(c, Vec2::splat(size)), 2.0, Color32::WHITE);
-                            painter.rect_stroke(Rect::from_center_size(c, Vec2::splat(size)), 2.0, Stroke::new(1.5, col));
+                            painter.rect_stroke(Rect::from_center_size(c, Vec2::splat(size)), 2.0, Stroke::new(1.5_f32, col));
                         }
                         if s.obb && s.pts.len() == 4 {
                             let (m, out) = obb_top(&s.pts);
                             let (from, to) = (to_screen(m), to_screen(m) + out * 26.0);
-                            painter.line_segment([from, to], Stroke::new(1.5, col));
+                            painter.line_segment([from, to], Stroke::new(1.5_f32, col));
                             painter.circle_filled(to, 6.5, Color32::WHITE);
-                            painter.circle_stroke(to, 6.5, Stroke::new(2.0, col));
+                            painter.circle_stroke(to, 6.5, Stroke::new(2.0_f32, col));
                         }
                     }
                 }
             }
             if self.tool == Tool::Box && resp.hovered() {
                 if let Some(p) = resp.hover_pos().or(pointer) {
-                    let g = Stroke::new(1.0, Color32::from_white_alpha(90));
+                    let g = Stroke::new(1.0_f32, Color32::from_white_alpha(90));
                     painter.line_segment([Pos2::new(img_rect.left(), p.y), Pos2::new(img_rect.right(), p.y)], g);
                     painter.line_segment([Pos2::new(p.x, img_rect.top()), Pos2::new(p.x, img_rect.bottom())], g);
                 }
@@ -1927,21 +2083,21 @@ impl eframe::App for App {
                 let col = self.classes.get(self.active).map(|c| class_color(&self.classes, c)).unwrap_or(ACCENT);
                 let r = Rect::from_two_pos(to_screen(a), p);
                 painter.rect_filled(r, 2.0, col.gamma_multiply(0.18));
-                painter.rect_stroke(r, 2.0, Stroke::new(2.0, col));
+                painter.rect_stroke(r, 2.0, Stroke::new(2.0_f32, col));
             }
             if self.tool == Tool::Pose {
                 let col = self.classes.get(self.active).map(|c| class_color(&self.classes, c)).unwrap_or(ACCENT);
                 for (a, bb) in POSE_EDGES {
                     if let (Some(ka), Some(kb)) = (self.pose_pts.get(a), self.pose_pts.get(bb)) {
                         if ka.v > 0 && kb.v > 0 {
-                            painter.line_segment([to_screen(ka.p), to_screen(kb.p)], Stroke::new(2.0, col));
+                            painter.line_segment([to_screen(ka.p), to_screen(kb.p)], Stroke::new(2.0_f32, col));
                         }
                     }
                 }
                 for kp in self.pose_pts.iter().filter(|k| k.v > 0) {
                     let q = to_screen(kp.p);
                     painter.circle_filled(q, 4.5, if kp.v == 2 { col } else { Color32::TRANSPARENT });
-                    painter.circle_stroke(q, 4.5, Stroke::new(2.0, if kp.v == 2 { Color32::WHITE } else { col }));
+                    painter.circle_stroke(q, 4.5, Stroke::new(2.0_f32, if kp.v == 2 { Color32::WHITE } else { col }));
                 }
             }
             if self.tool == Tool::Smart {
@@ -1949,17 +2105,17 @@ impl eframe::App for App {
                 if let Some(poly) = &self.sam_preview {
                     let pts: Vec<Pos2> = poly.iter().map(|p| to_screen(*p)).collect();
                     fill_polygon(&painter, &pts, col.gamma_multiply(0.38));
-                    painter.add(egui::Shape::closed_line(pts, Stroke::new(2.0, col)));
+                    painter.add(egui::Shape::closed_line(pts, Stroke::new(2.0_f32, col)));
                 }
                 if let Some(b) = self.sam_box {
                     let r = Rect::from_min_max(to_screen(Pos2::new(b[0], b[1])), to_screen(Pos2::new(b[2], b[3])));
-                    painter.rect_stroke(r, 2.0, Stroke::new(1.5, Color32::WHITE));
+                    painter.rect_stroke(r, 2.0, Stroke::new(1.5_f32, Color32::WHITE));
                 }
                 for (p, positive) in &self.sam_points {
                     let q = to_screen(Pos2::new(p[0], p[1]));
                     let c = if *positive { Color32::from_rgb(52, 211, 130) } else { Color32::from_rgb(255, 99, 110) };
                     painter.circle_filled(q, 6.0, c);
-                    painter.circle_stroke(q, 6.0, Stroke::new(1.5, Color32::WHITE));
+                    painter.circle_stroke(q, 6.0, Stroke::new(1.5_f32, Color32::WHITE));
                 }
             }
             if self.tool == Tool::Polygon {
@@ -1969,28 +2125,41 @@ impl eframe::App for App {
                     fill_polygon(&painter, &pts, col.gamma_multiply(0.18));
                 }
                 for w in pts.windows(2) {
-                    painter.line_segment([w[0], w[1]], Stroke::new(2.0, col));
+                    painter.line_segment([w[0], w[1]], Stroke::new(2.0_f32, col));
                 }
                 if let (Some(last), Some(p)) = (pts.last(), resp.hover_pos()) {
-                    painter.line_segment([*last, p], Stroke::new(1.5, col.gamma_multiply(0.7)));
+                    painter.line_segment([*last, p], Stroke::new(1.5_f32, col.gamma_multiply(0.7)));
                 }
                 for (i, q) in pts.iter().enumerate() {
                     painter.circle_filled(*q, if i == 0 { 6.0 } else { 4.0 }, if i == 0 { Color32::WHITE } else { col });
-                    painter.circle_stroke(*q, if i == 0 { 6.0 } else { 4.0 }, Stroke::new(1.5, col));
+                    painter.circle_stroke(*q, if i == 0 { 6.0 } else { 4.0 }, Stroke::new(1.5_f32, col));
                 }
             }
             // tool hint
-            let pose_hint = format!("Place {} ({}/{}): click it, right-click if hidden, N skips, Enter finishes", POSE_NAMES[self.pose_pts.len().min(POSE_NAMES.len() - 1)], self.pose_pts.len() + 1, POSE_NAMES.len());
+            let pose_hint = format!(
+                "Place {} ({}/{}): click it, right-click if hidden, N skips, Enter finishes",
+                POSE_NAMES[self.pose_pts.len().min(POSE_NAMES.len() - 1)],
+                self.pose_pts.len() + 1,
+                POSE_NAMES.len()
+            );
             let hint = match self.tool {
                 Tool::Pose => Some(pose_hint.as_str()),
                 Tool::Box => Some("Drag to draw a box"),
                 Tool::Obb => Some("Drag to draw a box, then turn it with the round handle (V to select it)"),
                 Tool::Smart => Some(if self.samc.as_ref().map(|s| s.encoded_for == Some(self.cur)).unwrap_or(false) {
-                    if self.sam_preview.is_some() { "Enter keeps the mask, R keeps a rotated box, right-click excludes a spot, Esc starts over" } else { "Click an object, or drag a box around it" }
+                    if self.sam_preview.is_some() {
+                        "Enter keeps the mask, R keeps a rotated box, right-click excludes a spot, Esc starts over"
+                    } else {
+                        "Click an object, or drag a box around it"
+                    }
                 } else {
                     "Loading the segmentation model..."
                 }),
-                Tool::Polygon => Some(if self.poly_pts.len() >= 3 { "Click the first point or press Enter to close, Backspace removes a point" } else { "Click to add points" }),
+                Tool::Polygon => Some(if self.poly_pts.len() >= 3 {
+                    "Click the first point or press Enter to close, Backspace removes a point"
+                } else {
+                    "Click to add points"
+                }),
                 _ => None,
             };
             if let Some(h) = hint {
@@ -2042,9 +2211,17 @@ fn main() -> eframe::Result {
     if std::env::var("LABELGUI_FRAMELESS").is_ok() {
         vp = vp.with_decorations(false).with_inner_size([1280.0, 800.0]);
     }
-    let opts = eframe::NativeOptions { viewport: vp, renderer: if std::env::var("LABELGUI_RENDERER").as_deref() == Ok("wgpu") { eframe::Renderer::Wgpu } else { eframe::Renderer::Glow }, ..Default::default() };
-    eframe::run_native("Label Studio", opts, Box::new(|cc| {
-        apply_theme(&cc.egui_ctx);
-        Ok(Box::new(App::new()))
-    }))
+    let opts = eframe::NativeOptions {
+        viewport: vp,
+        renderer: if std::env::var("LABELGUI_RENDERER").as_deref() == Ok("wgpu") { eframe::Renderer::Wgpu } else { eframe::Renderer::Glow },
+        ..Default::default()
+    };
+    eframe::run_native(
+        "Label Studio",
+        opts,
+        Box::new(|cc| {
+            apply_theme(&cc.egui_ctx);
+            Ok(Box::new(App::new()))
+        }),
+    )
 }
