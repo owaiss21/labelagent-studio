@@ -376,7 +376,8 @@ impl App {
         let (enc, dec) = if self.sam == 0 {
             ("-".to_string(), "-".to_string())
         } else {
-            (work.join(format!("sam2.1_hiera_{}.encoder.onnx", SAM_SIZES[self.sam])).display().to_string(), work.join("sam2.1_decoder.onnx").display().to_string())
+            let dir = work.join("sam2models");
+            (dir.join(format!("sam2.1_hiera_{}.encoder.onnx", SAM_SIZES[self.sam])).display().to_string(), dir.join(format!("sam2.1_hiera_{}.decoder.onnx", SAM_SIZES[self.sam])).display().to_string())
         };
         let capi = home.join("ortgpu13/onnxruntime/capi");
         let ld = format!("{}:{}:{}", home.join("ortgpu13/nvidia/cu13/lib").display(), home.join("ortgpu13/nvidia/cudnn/lib").display(), capi.display());
