@@ -155,6 +155,8 @@ step("review", t0)
 # 4. Keep confirmed boxes and write the YOLO dataset ------------------------------------------------------
 THRESH = float(os.environ.get("LABEL_CLASS_THRESHOLD", "0.7"))
 OBJ_MIN = float(os.environ.get("LABEL_OBJECT_THRESHOLD", "0.2"))
+SUPPRESS_IOU = float(os.environ.get("LABEL_SUPPRESS_IOU", "0.3"))
+SUPPRESS_CONT = float(os.environ.get("LABEL_SUPPRESS_CONTAINMENT", "0.6"))
 review =json.loads((out / "review.json").read_text())
 review_obj = json.loads((out / "review_obj.json").read_text())
 ds = out / "dataset"
@@ -170,6 +172,7 @@ for img in sorted(images.iterdir()):
         continue
     shutil.copy(img, ds / "images" / img.name)
     lines = []
+    picked = []
     boxes = review.get(img.stem, [])
     pos = {(round(xc, 5), round(yc, 5), round(w, 5), round(h, 5)): p for c, xc, yc, w, h, p in boxes if c in positive}
     objp = {(c, round(xc, 5), round(yc, 5), round(w, 5), round(h, 5)): p for c, xc, yc, w, h, p in review_obj.get(img.stem, [])}
@@ -179,6 +182,22 @@ for img in sorted(images.iterdir()):
         p_obj = objp.get((uniq.index(phrases[c]), round(xc, 5), round(yc, 5), round(w, 5), round(h, 5)), 1.0)
         total[c] += 1
         if p >= THRESH and p_obj >= OBJ_MIN:
+            picked.append((c, xc, yc, w, h, p * p_obj))
+    # drop same-class duplicates: keep the best-scoring box, suppress boxes that overlap it or sit mostly inside it
+    chosen = []
+    for c, xc, yc, w, h, s in sorted(picked, key=lambda t: -t[5]):
+        b = (xc - w / 2, yc - h / 2, xc + w / 2, yc + h / 2)
+        dup = False
+        for kc, kb in chosen:
+            if kc != c:
+                continue
+            iw = max(0.0, min(b[2], kb[2]) - max(b[0], kb[0])); ih = max(0.0, min(b[3], kb[3]) - max(b[1], kb[1])); inter = iw * ih
+            area_a = (b[2] - b[0]) * (b[3] - b[1]); area_b = (kb[2] - kb[0]) * (kb[3] - kb[1])
+            if inter / max(1e-9, area_a + area_b - inter) > SUPPRESS_IOU or inter / max(1e-9, min(area_a, area_b)) > SUPPRESS_CONT:
+                dup = True
+                break
+        if not dup:
+            chosen.append((c, b))
             kept[c] += 1
             lines.append(f"{c} {xc:.6f} {yc:.6f} {w:.6f} {h:.6f}")
     (ds / "labels" / (img.stem + ".txt")).write_text("\n".join(lines) + ("\n" if lines else ""))
