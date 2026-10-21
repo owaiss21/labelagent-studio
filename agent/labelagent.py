@@ -118,7 +118,7 @@ for f in (det_dir / "annotations").glob("*.json"):
             if cph == ph:
                 lines.append(f"{ci} {xc:.6f} {yc:.6f} {bw:.6f} {bh:.6f}")
                 n_cand += 1
-    (cands / (f.stem + ".txt")).write_text(chr(10).join(lines) + (chr(10) if lines else ""))
+    (cands / (f.stem + ".txt")).write_text("\n".join(lines) + ("\n" if lines else ""))
 (out / "classes.txt").write_text("\n".join(c["name"] for c in classes) + "\n")
 step(f"detect ({summary['images']} images, {n_cand} candidate boxes)", t0)
 
@@ -143,8 +143,8 @@ for f in cands.glob("*.txt"):
             if key not in seen:
                 seen.add(key)
                 lines.append(f"{key[0]} {rest}")
-    (obj_cands / f.name).write_text(chr(10).join(lines) + (chr(10) if lines else ""))
-(out / "classes_obj.txt").write_text(chr(10).join(uniq) + chr(10))
+    (obj_cands / f.name).write_text("\n".join(lines) + ("\n" if lines else ""))
+(out / "classes_obj.txt").write_text("\n".join(uniq) + "\n")
 (out / "questions_obj.json").write_text(json.dumps({ph: f"Is this a tight crop of exactly one {ph}, with the whole {ph} visible?" for ph in uniq}))
 r = subprocess.run([sys.executable, str(HERE / "review.py"), str(images), str(obj_cands), str(out / "classes_obj.txt"),
                     str(out / "questions_obj.json"), str(out / "review_obj.json"), str(VLM_DIR)], env=env2, capture_output=True, text=True)
@@ -157,7 +157,7 @@ THRESH = float(os.environ.get("LABEL_CLASS_THRESHOLD", "0.7"))
 OBJ_MIN = float(os.environ.get("LABEL_OBJECT_THRESHOLD", "0.2"))
 SUPPRESS_IOU = float(os.environ.get("LABEL_SUPPRESS_IOU", "0.3"))
 SUPPRESS_CONT = float(os.environ.get("LABEL_SUPPRESS_CONTAINMENT", "0.6"))
-review =json.loads((out / "review.json").read_text())
+review = json.loads((out / "review.json").read_text())
 review_obj = json.loads((out / "review_obj.json").read_text())
 ds = out / "dataset"
 shutil.rmtree(ds, ignore_errors=True)
@@ -220,7 +220,7 @@ step("train", t0)
     "timings": [{"step": n, "seconds": round(s, 1)} for n, s in log],
     "weights": str(out / "runs/train/weights/best.pt")}, indent=2))
 # 6. Report -----------------------------------------------------------------------------------------------
-NL = chr(10)
+NL = "\n"
 rows = NL.join(f"| {c['name']} | {c['detect']} | {c['verify']} | {t} | {k} |" for c, k, t in zip(classes, kept, total))
 times = NL.join(f"| {n} | {s:.1f} |" for n, s in log)
 report = f"""# LabelAgent report
