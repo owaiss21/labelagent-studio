@@ -20,12 +20,15 @@ sleep 4
 ffmpeg -y -loglevel error -f x11grab -framerate 20 -video_size 1280x800 -i :98 -c:v libx264 -preset veryfast -crf 20 -pix_fmt yuv420p "$OUT" &
 REC=$!
 sleep 1
+T0=$(date +%s.%N)
+: > "$OUT.marks"
 xd() { docker exec xd xdotool "$@"; }
 click() { xd mousemove "$1" "$2"; sleep 0.25; xd click 1; sleep 0.4; }
 rclick() { xd mousemove "$1" "$2"; sleep 0.2; xd click 3; sleep 0.4; }
 drag() { xd mousemove "$1" "$2"; sleep 0.2; xd mousedown 1; sleep 0.2; xd mousemove_relative --sync 20 10; xd mousemove "$3" "$4"; sleep 0.3; xd mouseup 1; sleep 0.5; }
 type_text() { xd type --delay 70 "$1"; sleep 0.4; }
 key() { xd key "$1"; sleep 0.4; }
+mark() { echo "$1 $(python3 -c "import time;print(round(time.time()-$T0,2))")" >> "$OUT.marks"; }
 wait_s() { sleep "$1"; }
 shot() { ffmpeg -y -loglevel error -f x11grab -video_size 1280x800 -i :98 -frames:v 1 "/tmp/$1.png"; }
 source "$SCENARIO"
