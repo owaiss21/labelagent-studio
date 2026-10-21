@@ -72,6 +72,7 @@ enum Icon {
     Obb,
     Polygon,
     Smart,
+    Pose,
     Pan,
     Fit,
     ZoomIn,
@@ -102,6 +103,12 @@ fn tool_button(ui: &mut egui::Ui, icon: Icon, selected: bool, tip: &str) -> egui
             p.add(egui::Shape::closed_line(pts.clone(), st));
             for q in pts {
                 p.circle_filled(q, 2.4, col);
+            }
+        }
+        Icon::Pose => {
+            p.circle_stroke(at(0.0, -9.0), 3.2, st);
+            for (a, b) in [((0.0, -5.5), (0.0, 3.0)), ((-8.0, -2.0), (8.0, -2.0)), ((0.0, 3.0), (-6.0, 11.0)), ((0.0, 3.0), (6.0, 11.0))] {
+                p.line_segment([at(a.0, a.1), at(b.0, b.1)], st);
             }
         }
         Icon::Obb => {
@@ -183,8 +190,26 @@ struct Shape {
     poly: bool,
     /// a rotated box: four corners in order top-left, top-right, bottom-right, bottom-left of its own frame
     obb: bool,
+    /// keypoints of a pose instance (empty for other shapes); `pts` then holds the instance's padded box
+    kps: Vec<Kp>,
     score: Option<f32>,
 }
+
+/// One keypoint: v = 0 not labelled, 1 labelled but hidden, 2 visible (the COCO convention).
+#[derive(Clone, Copy)]
+struct Kp {
+    p: Pos2,
+    v: u8,
+}
+
+/// The COCO person skeleton used by the pose tool.
+const POSE_NAMES: [&str; 17] = [
+    "nose", "left_eye", "right_eye", "left_ear", "right_ear", "left_shoulder", "right_shoulder", "left_elbow", "right_elbow", "left_wrist", "right_wrist", "left_hip", "right_hip", "left_knee",
+    "right_knee", "left_ankle", "right_ankle",
+];
+const POSE_EDGES: [(usize, usize); 19] = [
+    (15, 13), (13, 11), (16, 14), (14, 12), (11, 12), (5, 11), (6, 12), (5, 6), (5, 7), (6, 8), (7, 9), (8, 10), (1, 2), (0, 1), (0, 2), (1, 3), (2, 4), (3, 5), (4, 6),
+];
 
 impl Shape {
     fn bbox(&self) -> Rect {
@@ -193,6 +218,22 @@ impl Shape {
             r.extend_with(*p);
         }
         r
+    }
+
+    /// Recompute the padded box of a pose instance from its labelled keypoints.
+    fn sync_pose_box(&mut self) {
+        let mut r = Rect::NOTHING;
+        for k in &self.kps {
+            if k.v > 0 {
+                r.extend_with(k.p);
+            }
+        }
+        if r.is_positive() {
+            let pad = 0.08 * r.width().max(r.height()).max(10.0);
+            self.pts = rect_pts(r.expand(pad));
+        } else if self.pts.len() != 4 {
+            self.pts = rect_pts(Rect::from_min_size(Pos2::ZERO, Vec2::splat(1.0)));
+        }
     }
 
     fn contains(&self, p: Pos2) -> bool {
@@ -367,6 +408,7 @@ enum Tool {
     Obb,
     Polygon,
     Smart,
+    Pose,
     Pan,
 }
 
@@ -387,6 +429,7 @@ enum Drag {
     Vertex(usize),
     Rotate(Pos2, f32),
     ResizeObb(usize),
+    Kp(usize),
 }
 
 const SAM_SIZES: [&str; 5] = ["Off (boxes only)", "tiny", "small", "base_plus", "large"];
@@ -409,6 +452,7 @@ struct App {
     selected: Option<usize>,
     hover_shape: Option<usize>,
     poly_pts: Vec<Pos2>,
+    pose_pts: Vec<Kp>,
     samc: Option<Sam>,
     sam_encoding: Option<usize>,
     sam_box: Option<[f32; 4]>,
@@ -451,6 +495,7 @@ impl App {
             selected: None,
             hover_shape: None,
             poly_pts: vec![],
+            pose_pts: vec![],
             samc: None,
             sam_encoding: None,
             sam_box: None,
@@ -583,7 +628,18 @@ impl App {
                 let label = s["label"].as_str().unwrap_or("object").to_string();
                 self.class_index(&label);
                 let rot = s["shape_type"] == "rotation";
-                list.push(Shape { label, pts, poly: s["shape_type"] == "polygon" || rot, obb: rot, score: s["score"].as_f64().map(|x| x as f32) });
+                let kps: Vec<Kp> = if s["shape_type"] == "keypoints" {
+                    let vis = s["visibility"].as_array().cloned().unwrap_or_default();
+                    pts.iter().enumerate().map(|(i, p)| Kp { p: *p, v: vis.get(i).and_then(|v| v.as_u64()).unwrap_or(2) as u8 }).collect()
+                } else {
+                    Vec::new()
+                };
+                let mut shape = Shape { label, pts, poly: s["shape_type"] == "polygon" || rot, obb: rot, kps, score: s["score"].as_f64().map(|x| x as f32) };
+                if !shape.kps.is_empty() {
+                    shape.poly = false;
+                    shape.sync_pose_box();
+                }
+                list.push(shape);
             }
             loaded += list.len();
             self.shapes.insert(i, list);
@@ -712,7 +768,7 @@ impl App {
                 let label = classes.get(v[0] as usize).cloned().unwrap_or_else(|| format!("class{}", v[0]));
                 self.class_index(&label);
                 let (cx, cy, bw, bh) = (v[1] * w, v[2] * h, v[3] * w, v[4] * h);
-                list.push(Shape { label, pts: rect_pts(Rect::from_min_max(Pos2::new(cx - bw / 2.0, cy - bh / 2.0), Pos2::new(cx + bw / 2.0, cy + bh / 2.0))), poly: false, obb: false, score: None });
+                list.push(Shape { label, pts: rect_pts(Rect::from_min_max(Pos2::new(cx - bw / 2.0, cy - bh / 2.0), Pos2::new(cx + bw / 2.0, cy + bh / 2.0))), poly: false, obb: false, kps: Vec::new(), score: None });
             }
             n += list.len();
             self.shapes.insert(i, list);
@@ -725,14 +781,15 @@ impl App {
     fn save(&mut self) {
         let out = PathBuf::from(self.folder_text.trim()).join("labels_saved");
         let (ydir, jdir, sdir) = (out.join("yolo"), out.join("annotations"), out.join("yolo_seg"));
-        let (odir, tdir) = (out.join("yolo_obb"), out.join("dota"));
-        if [&ydir, &jdir, &sdir, &odir, &tdir].iter().any(|d| std::fs::create_dir_all(d).is_err()) {
+        let (odir, tdir, pdir) = (out.join("yolo_obb"), out.join("dota"), out.join("yolo_pose"));
+        if [&ydir, &jdir, &sdir, &odir, &tdir, &pdir].iter().any(|d| std::fs::create_dir_all(d).is_err()) {
             self.status = "Cannot create output folder".into();
             return;
         }
         let mut n = 0;
         let mut coco_images = vec![];
         let mut coco_anns = vec![];
+        let mut pose_classes: Vec<usize> = vec![];
         for (i, img) in self.images.iter().enumerate() {
             let stem = img.file_stem().and_then(|s| s.to_str()).unwrap_or("x");
             let Some(list) = self.shapes.get(&i) else { continue };
@@ -741,6 +798,7 @@ impl App {
             let mut ys = String::new();
             let mut yo = String::new();
             let mut dota = String::new();
+            let mut yp = String::new();
             let mut shapes = vec![];
             coco_images.push(serde_json::json!({"id": i + 1, "file_name": img.file_name().and_then(|n| n.to_str()), "width": w, "height": h}));
             for s in list {
@@ -759,12 +817,32 @@ impl App {
                 } else {
                     b.width() * b.height()
                 };
-                coco_anns.push(serde_json::json!({
+                let mut ann = serde_json::json!({
                     "id": coco_anns.len() + 1, "image_id": i + 1, "category_id": ci + 1, "iscrowd": 0,
                     "bbox": [b.min.x, b.min.y, b.width(), b.height()], "area": area,
                     "segmentation": [ring.iter().flat_map(|p| [p.x, p.y]).collect::<Vec<f32>>()]
-                }));
-                shapes.push(serde_json::json!({"label": s.label, "score": s.score, "points": s.pts.iter().map(|p| [p.x, p.y]).collect::<Vec<_>>(), "shape_type": if s.obb {"rotation"} else if s.poly {"polygon"} else {"rectangle"}}));
+                });
+                if !s.kps.is_empty() {
+                    ann["keypoints"] = serde_json::json!(s.kps.iter().flat_map(|k| if k.v > 0 { [k.p.x, k.p.y, k.v as f32] } else { [0.0, 0.0, 0.0] }).collect::<Vec<f32>>());
+                    ann["num_keypoints"] = serde_json::json!(s.kps.iter().filter(|k| k.v > 0).count());
+                    // YOLO-pose: class, box, then x y visibility for every keypoint
+                    yp += &format!("{} {:.6} {:.6} {:.6} {:.6}", ci, b.center().x / w, b.center().y / h, b.width() / w, b.height() / h);
+                    for k in &s.kps {
+                        if k.v > 0 {
+                            yp += &format!(" {:.6} {:.6} {}", (k.p.x / w).clamp(0.0, 1.0), (k.p.y / h).clamp(0.0, 1.0), k.v);
+                        } else {
+                            yp += " 0 0 0";
+                        }
+                    }
+                    yp.push(char::from(10));
+                    if !pose_classes.contains(&ci) {
+                        pose_classes.push(ci);
+                    }
+                }
+                coco_anns.push(ann);
+                let pts_json: Vec<[f32; 2]> = if s.kps.is_empty() { s.pts.iter().map(|p| [p.x, p.y]).collect() } else { s.kps.iter().map(|k| [k.p.x, k.p.y]).collect() };
+                let kind = if !s.kps.is_empty() { "keypoints" } else if s.obb { "rotation" } else if s.poly { "polygon" } else { "rectangle" };
+                shapes.push(serde_json::json!({"label": s.label, "score": s.score, "points": pts_json, "shape_type": kind, "visibility": s.kps.iter().map(|k| k.v).collect::<Vec<u8>>()}));
                 // oriented boxes: four corners of the rotated box, the polygon's smallest rotated rectangle, or the plain box
                 let corners: Vec<Pos2> = if s.obb { s.pts.clone() } else if s.poly { min_area_rect(&s.pts) } else { rect_pts(b) };
                 yo += &format!("{ci}");
@@ -782,9 +860,21 @@ impl App {
             let _ = std::fs::write(sdir.join(format!("{stem}.txt")), ys);
             let _ = std::fs::write(odir.join(format!("{stem}.txt")), yo);
             let _ = std::fs::write(tdir.join(format!("{stem}.txt")), dota);
+            let _ = std::fs::write(pdir.join(format!("{stem}.txt")), yp);
             let _ = std::fs::write(jdir.join(format!("{stem}.json")), serde_json::to_string_pretty(&serde_json::json!({"imagePath": img.file_name().and_then(|n| n.to_str()), "imageWidth": w, "imageHeight": h, "shapes": shapes})).unwrap_or_default());
         }
-        let categories: Vec<_> = self.classes.iter().enumerate().map(|(i, c)| serde_json::json!({"id": i + 1, "name": c})).collect();
+        let categories: Vec<_> = self
+            .classes
+            .iter()
+            .enumerate()
+            .map(|(i, c)| {
+                if pose_classes.contains(&i) {
+                    serde_json::json!({"id": i + 1, "name": c, "keypoints": POSE_NAMES, "skeleton": POSE_EDGES.iter().map(|(a, b)| [a + 1, b + 1]).collect::<Vec<_>>()})
+                } else {
+                    serde_json::json!({"id": i + 1, "name": c})
+                }
+            })
+            .collect();
         let coco = serde_json::json!({"images": coco_images, "annotations": coco_anns, "categories": categories});
         let _ = std::fs::write(out.join("coco.json"), serde_json::to_string_pretty(&coco).unwrap_or_default());
         let _ = std::fs::write(out.join("classes.txt"), self.classes.join("\n") + "\n");
@@ -899,7 +989,7 @@ impl App {
         self.push_undo();
         let label = self.classes[self.active.min(self.classes.len() - 1)].clone();
         let list = self.shapes.entry(self.cur).or_default();
-        list.push(Shape { label, pts, poly: true, obb: false, score: None });
+        list.push(Shape { label, pts, poly: true, obb: false, kps: Vec::new(), score: None });
         self.selected = Some(list.len() - 1);
         self.clear_smart();
     }
@@ -914,14 +1004,40 @@ impl App {
         self.push_undo();
         let label = self.classes[self.active.min(self.classes.len() - 1)].clone();
         let list = self.shapes.entry(self.cur).or_default();
-        list.push(Shape { label, pts: min_area_rect(&pts), poly: true, obb: true, score: None });
+        list.push(Shape { label, pts: min_area_rect(&pts), poly: true, obb: true, kps: Vec::new(), score: None });
         self.selected = Some(list.len() - 1);
         self.clear_smart();
+    }
+
+    /// Keep the placed keypoints as one pose instance of the active class.
+    fn finish_pose(&mut self) {
+        if !self.pose_pts.iter().any(|k| k.v > 0) {
+            self.pose_pts.clear();
+            return;
+        }
+        let mut kps = std::mem::take(&mut self.pose_pts);
+        while kps.len() < POSE_NAMES.len() {
+            kps.push(Kp { p: Pos2::ZERO, v: 0 });
+        }
+        if self.classes.is_empty() {
+            self.classes.push("person".to_string());
+            self.active = 0;
+        }
+        self.push_undo();
+        let label = self.classes[self.active.min(self.classes.len() - 1)].clone();
+        let mut shape = Shape { label, pts: Vec::new(), poly: false, obb: false, kps, score: None };
+        shape.sync_pose_box();
+        let list = self.shapes.entry(self.cur).or_default();
+        list.push(shape);
+        self.selected = Some(list.len() - 1);
     }
 
     /// Box -> rotated box, polygon -> its smallest rotated rectangle, rotated box -> plain box.
     fn convert_selected(&mut self) {
         let Some(s) = self.selected else { return };
+        if self.shapes.get(&self.cur).and_then(|l| l.get(s)).map(|sh| !sh.kps.is_empty()).unwrap_or(false) {
+            return;
+        }
         self.push_undo();
         let cur = self.cur;
         if let Some(sh) = self.shapes.get_mut(&cur).and_then(|l| l.get_mut(s)) {
@@ -950,7 +1066,7 @@ impl App {
         let label = self.classes[self.active.min(self.classes.len() - 1)].clone();
         let pts = std::mem::take(&mut self.poly_pts);
         let list = self.shapes.entry(self.cur).or_default();
-        list.push(Shape { label, pts, poly: true, obb: false, score: None });
+        list.push(Shape { label, pts, poly: true, obb: false, kps: Vec::new(), score: None });
         self.selected = Some(list.len() - 1);
     }
 
@@ -1034,6 +1150,7 @@ impl eframe::App for App {
         let mut enter = false;
         let mut key_r = false;
         let mut key_o = false;
+        let mut key_n = false;
         ctx.input(|i| {
             if !typing {
                 if i.key_pressed(Key::ArrowRight) || i.key_pressed(Key::D) {
@@ -1057,6 +1174,10 @@ impl eframe::App for App {
                 }
                 key_r = i.key_pressed(Key::R);
                 key_o = i.key_pressed(Key::O);
+                key_n = i.key_pressed(Key::N);
+                if i.key_pressed(Key::K) {
+                    tool_key = Some(Tool::Pose);
+                }
                 if i.key_pressed(Key::B) {
                     tool_key = Some(Tool::Box);
                 }
@@ -1092,6 +1213,15 @@ impl eframe::App for App {
         }
         if key_o {
             self.convert_selected();
+        }
+        if key_n && self.tool == Tool::Pose {
+            self.pose_pts.push(Kp { p: Pos2::ZERO, v: 0 });
+            if self.pose_pts.len() >= POSE_NAMES.len() {
+                self.finish_pose();
+            }
+        }
+        if self.tool != Tool::Pose {
+            self.pose_pts.clear();
         }
         if let Some(t) = tool_key {
             self.tool = t;
@@ -1143,6 +1273,7 @@ impl eframe::App for App {
         if esc {
             self.selected = None;
             self.poly_pts.clear();
+            self.pose_pts.clear();
             self.clear_smart();
         }
         if enter && self.tool == Tool::Polygon {
@@ -1150,6 +1281,9 @@ impl eframe::App for App {
         }
         if enter && self.tool == Tool::Smart {
             self.accept_smart();
+        }
+        if enter && self.tool == Tool::Pose {
+            self.finish_pose();
         }
         if undo {
             if let Some((i, list)) = self.undo.pop() {
@@ -1167,6 +1301,8 @@ impl eframe::App for App {
                 }
                 self.sam_preview = None;
                 self.sam_decode();
+            } else if self.tool == Tool::Pose && !self.pose_pts.is_empty() {
+                self.pose_pts.pop();
             } else if self.poly_pts.is_empty() {
                 self.delete_selected();
             } else {
@@ -1275,6 +1411,9 @@ impl eframe::App for App {
             }
             if tool_button(ui, Icon::Smart, self.tool == Tool::Smart, "Smart select with the segmentation model (S)").clicked() {
                 self.tool = Tool::Smart;
+            }
+            if tool_button(ui, Icon::Pose, self.tool == Tool::Pose, "Pose keypoints (K): click each joint in order, right-click for hidden, N to skip").clicked() {
+                self.tool = Tool::Pose;
             }
             if tool_button(ui, Icon::Pan, self.tool == Tool::Pan, "Pan (H)").clicked() {
                 self.tool = Tool::Pan;
@@ -1475,12 +1614,19 @@ impl eframe::App for App {
                     let p = img_of(sp);
                     match self.tool {
                         Tool::Box | Tool::Obb | Tool::Smart => self.drag = Drag::Draw(p),
-                        Tool::Pan | Tool::Polygon => self.drag = Drag::Pan,
+                        Tool::Pan | Tool::Polygon | Tool::Pose => self.drag = Drag::Pan,
                         Tool::Select => {
                             let mut mode = Drag::None;
                             if let Some(si) = self.selected {
                                 if let Some(sh) = self.shapes.get(&self.cur).and_then(|l| l.get(si)) {
-                                    if sh.obb && sh.pts.len() == 4 {
+                                    if !sh.kps.is_empty() {
+                                        for (k, kp) in sh.kps.iter().enumerate() {
+                                            if kp.v > 0 && (to_screen(kp.p) - sp).length() < 10.0 {
+                                                mode = Drag::Kp(k);
+                                                break;
+                                            }
+                                        }
+                                    } else if sh.obb && sh.pts.len() == 4 {
                                         let (m, out) = obb_top(&sh.pts);
                                         let handle = to_screen(m) + out * 26.0;
                                         if (handle - sp).length() < 12.0 {
@@ -1545,7 +1691,25 @@ impl eframe::App for App {
                                 for pt in sh.pts.iter_mut() {
                                     *pt += Vec2::new(dx, dy);
                                 }
+                                for kp in sh.kps.iter_mut() {
+                                    if kp.v > 0 {
+                                        kp.p += Vec2::new(dx, dy);
+                                    }
+                                }
                                 self.drag = Drag::Move(last + Vec2::new(dx, dy));
+                            }
+                        }
+                    }
+                    Drag::Kp(k) => {
+                        if let (Some(sp), Some(si)) = (pointer, self.selected) {
+                            let p = img_of(sp);
+                            let p = Pos2::new(p.x.clamp(0.0, self.img_size.x), p.y.clamp(0.0, self.img_size.y));
+                            let cur = self.cur;
+                            if let Some(sh) = self.shapes.get_mut(&cur).and_then(|l| l.get_mut(si)) {
+                                if let Some(kp) = sh.kps.get_mut(k) {
+                                    kp.p = p;
+                                }
+                                sh.sync_pose_box();
                             }
                         }
                     }
@@ -1625,12 +1789,23 @@ impl eframe::App for App {
                             let label = self.classes[self.active.min(self.classes.len() - 1)].clone();
                             let list = self.shapes.entry(self.cur).or_default();
                             let rotated = self.tool == Tool::Obb;
-                            list.push(Shape { label, pts: rect_pts(r), poly: rotated, obb: rotated, score: None });
+                            list.push(Shape { label, pts: rect_pts(r), poly: rotated, obb: rotated, kps: Vec::new(), score: None });
                             self.selected = Some(list.len() - 1);
                         }
                     }
                 }
                 self.drag = Drag::None;
+            }
+            if self.tool == Tool::Pose && (resp.clicked_by(PointerButton::Primary) || resp.clicked_by(PointerButton::Secondary)) {
+                if let Some(sp) = resp.interact_pointer_pos() {
+                    let p = img_of(sp);
+                    if bounds.contains(p) {
+                        self.pose_pts.push(Kp { p, v: if resp.clicked_by(PointerButton::Primary) { 2 } else { 1 } });
+                        if self.pose_pts.len() >= POSE_NAMES.len() {
+                            self.finish_pose();
+                        }
+                    }
+                }
             }
             if self.tool == Tool::Smart && (resp.clicked_by(PointerButton::Primary) || resp.clicked_by(PointerButton::Secondary)) {
                 if let Some(sp) = resp.interact_pointer_pos() {
@@ -1664,7 +1839,8 @@ impl eframe::App for App {
             // cursor
             if resp.hovered() {
                 let icon = match (self.tool, self.drag) {
-                    (Tool::Box | Tool::Obb | Tool::Polygon | Tool::Smart, _) => CursorIcon::Crosshair,
+                    (Tool::Box | Tool::Obb | Tool::Polygon | Tool::Smart | Tool::Pose, _) => CursorIcon::Crosshair,
+                    (_, Drag::Kp(_)) => CursorIcon::Grabbing,
                     (_, Drag::Rotate(..)) => CursorIcon::Grabbing,
                     (_, Drag::ResizeObb(_)) => CursorIcon::ResizeNwSe,
                     (Tool::Pan, Drag::Pan) | (_, Drag::Pan) => CursorIcon::Grabbing,
@@ -1693,8 +1869,27 @@ impl eframe::App for App {
                         fill_polygon(&painter, &pts, col.gamma_multiply(if sel { 0.28 } else if hov { 0.2 } else { 0.1 }));
                         painter.add(egui::Shape::closed_line(pts, stroke));
                     } else {
-                        painter.rect_filled(b, 2.0, col.gamma_multiply(if sel { 0.22 } else if hov { 0.16 } else { 0.07 }));
-                        painter.rect_stroke(b, 2.0, stroke);
+                        let faint = if s.kps.is_empty() { 1.0 } else { 0.35 };
+                        painter.rect_filled(b, 2.0, col.gamma_multiply(if sel { 0.22 } else if hov { 0.16 } else { 0.07 } * faint));
+                        painter.rect_stroke(b, 2.0, Stroke::new(stroke.width * if s.kps.is_empty() { 1.0 } else { 0.6 }, col));
+                    }
+                    if !s.kps.is_empty() {
+                        for (a, bb) in POSE_EDGES {
+                            if let (Some(ka), Some(kb)) = (s.kps.get(a), s.kps.get(bb)) {
+                                if ka.v > 0 && kb.v > 0 {
+                                    painter.line_segment([to_screen(ka.p), to_screen(kb.p)], Stroke::new(2.0, col));
+                                }
+                            }
+                        }
+                        for kp in s.kps.iter().filter(|k| k.v > 0) {
+                            let q = to_screen(kp.p);
+                            if kp.v == 2 {
+                                painter.circle_filled(q, 4.5, col);
+                                painter.circle_stroke(q, 4.5, Stroke::new(1.5, Color32::WHITE));
+                            } else {
+                                painter.circle_stroke(q, 4.5, Stroke::new(2.0, col));
+                            }
+                        }
                     }
                     let text = match s.score {
                         Some(sc) => format!("{}  {:.2}", s.label, sc),
@@ -1704,7 +1899,7 @@ impl eframe::App for App {
                     let chip = Rect::from_min_size(b.left_top() - Vec2::new(0.0, galley.size().y + 6.0), galley.size() + Vec2::new(10.0, 4.0));
                     painter.rect_filled(chip, 4.0, col);
                     painter.galley(chip.min + Vec2::new(5.0, 2.0), galley, Color32::BLACK);
-                    if sel {
+                    if sel && s.kps.is_empty() {
                         let handles: Vec<Pos2> = if s.poly { s.pts.iter().map(|p| to_screen(*p)).collect() } else { vec![b.left_top(), b.right_top(), b.right_bottom(), b.left_bottom()] };
                         let size = if s.poly { 7.0 } else { 9.0 };
                         for c in handles {
@@ -1733,6 +1928,21 @@ impl eframe::App for App {
                 let r = Rect::from_two_pos(to_screen(a), p);
                 painter.rect_filled(r, 2.0, col.gamma_multiply(0.18));
                 painter.rect_stroke(r, 2.0, Stroke::new(2.0, col));
+            }
+            if self.tool == Tool::Pose {
+                let col = self.classes.get(self.active).map(|c| class_color(&self.classes, c)).unwrap_or(ACCENT);
+                for (a, bb) in POSE_EDGES {
+                    if let (Some(ka), Some(kb)) = (self.pose_pts.get(a), self.pose_pts.get(bb)) {
+                        if ka.v > 0 && kb.v > 0 {
+                            painter.line_segment([to_screen(ka.p), to_screen(kb.p)], Stroke::new(2.0, col));
+                        }
+                    }
+                }
+                for kp in self.pose_pts.iter().filter(|k| k.v > 0) {
+                    let q = to_screen(kp.p);
+                    painter.circle_filled(q, 4.5, if kp.v == 2 { col } else { Color32::TRANSPARENT });
+                    painter.circle_stroke(q, 4.5, Stroke::new(2.0, if kp.v == 2 { Color32::WHITE } else { col }));
+                }
             }
             if self.tool == Tool::Smart {
                 let col = self.classes.get(self.active).map(|c| class_color(&self.classes, c)).unwrap_or(ACCENT);
@@ -1770,7 +1980,9 @@ impl eframe::App for App {
                 }
             }
             // tool hint
+            let pose_hint = format!("Place {} ({}/{}): click it, right-click if hidden, N skips, Enter finishes", POSE_NAMES[self.pose_pts.len().min(POSE_NAMES.len() - 1)], self.pose_pts.len() + 1, POSE_NAMES.len());
             let hint = match self.tool {
+                Tool::Pose => Some(pose_hint.as_str()),
                 Tool::Box => Some("Drag to draw a box"),
                 Tool::Obb => Some("Drag to draw a box, then turn it with the round handle (V to select it)"),
                 Tool::Smart => Some(if self.samc.as_ref().map(|s| s.encoded_for == Some(self.cur)).unwrap_or(false) {
