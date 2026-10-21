@@ -9,11 +9,11 @@ INTRO=$(t intro); AS=$(t auto_start); AE=$(t auto_end); MS=$(t manual_start); ME
 
 # name start end speed caption
 SEGS=(
-"a $INTRO $AS 1 Label Studio: a lightweight labeller rebuilt in Rust"
+"a $INTRO $AS 1 Label Studio - a lightweight labeller rebuilt in Rust"
 "b $AS $AE 6 Auto-label 200 images from one phrase (GPU, sped up)"
 "c $AE $MS 1 Review the results"
-"d $MS $ME 1 Manual tools: draw, select, delete, undo, save"
-"e $ME $GS 1 Now the agent: describe the whole job in one sentence"
+"d $MS $ME 1 Manual tools - add a class, draw, delete, undo, save"
+"e $ME $GS 1 Now the agent - describe the whole job in one sentence"
 "f $GS $GE 14 The agent plans, labels, self-reviews, exports and trains (sped up)"
 "g $GE $END 1 Reviewed labels, ready for training"
 )
