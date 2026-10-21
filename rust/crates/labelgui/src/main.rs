@@ -299,6 +299,10 @@ impl App {
     /// Load YOLO label files (`<dir>/<stem>.txt`, ids index `classes`) as boxes.
     fn load_yolo(&mut self, dir: &Path, classes: &[String], ctx: &egui::Context) {
         let mut n = 0;
+        self.shapes.clear();
+        self.undo.clear();
+        self.classes = classes.to_vec();
+        self.active = 0;
         for (i, img) in self.images.clone().iter().enumerate() {
             let stem = img.file_stem().and_then(|s| s.to_str()).unwrap_or("");
             let Ok(text) = std::fs::read_to_string(dir.join(format!("{stem}.txt"))) else { continue };
