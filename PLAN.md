@@ -120,17 +120,17 @@ Design notes:
 ### Layout
 
 ```
-rea/            Part 1: artifacts (ignored), findings, reconstruction, scorecard
-labelagent/     Part 2 package
-tests/
-demo/           demo images/script (small)
+rea/            Part 1: harness, evidence, findings, reconstruction scripts
+rust/           labelcore, labelcli, labelgui
+agent/          Part 2: the labelling agent
+demo/           dataset notes, evaluation scripts, results, demo video
 ```
 
 ## Milestones
 
 | M | Deliverable | Done when |
 |---|-------------|-----------|
-| M0 | Repo + plan | this commit |
+| M0 | Repo + plan | done |
 | M1 | Release build acquired, static inventory | `rea/findings/00-inventory.md` |
 | M2 | Model loading + I/O + preprocessing findings | questions 1-3 answered with evidence |
 | M3 | Prompt->boxes->masks findings, thresholds | questions 4-6 answered |
