@@ -14,7 +14,7 @@ SEGS=(
 "c $AE $MS 1 Review the results"
 "d $MS $ME 1 Manual tools: draw, select, delete, undo, save"
 "e $ME $GS 1 Now the agent: describe the whole job in one sentence"
-"f $GS $GE 10 The agent plans, labels, self-reviews, exports and trains (sped up)"
+"f $GS $GE 14 The agent plans, labels, self-reviews, exports and trains (sped up)"
 "g $GE $END 1 Reviewed labels, ready for training"
 )
 FILTER=""; CONCAT=""; i=0
