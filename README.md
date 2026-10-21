@@ -2,7 +2,7 @@
 
 A lightweight desktop labelling tool and an agent that does the whole labelling job from one sentence.
 
-1. **Label Studio** (`rust/`, Rust): browse a folder of images, draw and edit boxes, auto-label from a text phrase (open-vocabulary detection, optional SAM 2 masks), pick the model size and CPU or GPU, save YOLO and JSON. It was rebuilt from observing the behaviour of an existing open-source labeller (X-AnyLabeling 4.1.3) from the outside: see [rea/findings](rea/findings/) for what was measured and how closely the Rust build matches.
+1. **Label Studio** (`rust/`, Rust): browse a folder of images, draw boxes, polygons, rotated boxes and pose keypoints, click an object to segment it with SAM 2, auto-label a whole folder from a text phrase (open-vocabulary detection), pick the model size and CPU or GPU, and save YOLO (detect, seg, OBB, pose), DOTA and COCO. It was rebuilt from observing the behaviour of an existing open-source labeller (X-AnyLabeling 4.1.3) from the outside: see [rea/findings](rea/findings/) for what was measured and how closely the Rust build matches.
 2. **LabelAgent** (`agent/`, Python): give it a folder of raw images and a sentence. It plans the classes, detects, has a vision-language model check every box, exports a YOLO dataset, trains a small detector and writes a report.
 
 Demo: [demo/video/labelstudio-demo.mp4](demo/video/labelstudio-demo.mp4) (93 s: auto-label 200 images, manual tools, then the agent end to end).
@@ -25,9 +25,13 @@ python agent/labelagent.py "Label every worker's hard hat, and flag anyone who i
 
 The agent can also be started from the GUI ("Agent" row at the top).
 
+## Tools and shortcuts
+
+V select, B box, R rotated box, P polygon, S smart select (click to add a point, right-click to exclude one, drag for a box, Enter keeps the mask, R keeps it as a rotated box), K pose keypoints (click each joint in order, right-click for hidden, N skips), H pan, 1 to 9 pick a class, O converts the selection between box, rotated box and polygon, Delete removes, Ctrl+Z undoes, Ctrl+S saves. Saving writes `labels_saved/` with `yolo`, `yolo_seg`, `yolo_obb`, `yolo_pose`, `dota`, `annotations` (JSON) and `coco.json`.
+
 ## Roadmap
 
-OBB, pose and keypoints, video, OCR, interactive SAM prompts and more export formats are not built yet. See [PLAN.md](PLAN.md).
+Video, OCR, automatic pose, custom skeletons and VOC export are not built yet. See [PLAN.md](PLAN.md).
 
 ## License
 
