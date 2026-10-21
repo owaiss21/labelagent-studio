@@ -25,6 +25,8 @@ python agent/labelagent.py "Label every worker's hard hat, and flag anyone who i
 
 The agent can also be started from the GUI ("Agent" row at the top).
 
+The detector the agent trains is selectable: `LABEL_YOLO_MODEL=yolo11s.pt LABEL_EPOCHS=100 python agent/labelagent.py ...` (default `yolo11n.pt`, 60 epochs). Unit tests: `cd rust && cargo test`.
+
 ## Tools and shortcuts
 
 V select, B box, R rotated box, P polygon, S smart select (click to add a point, right-click to exclude one, drag for a box, Enter keeps the mask, R keeps it as a rotated box), K pose keypoints (click each joint in order, right-click for hidden, N skips), H pan, 1 to 9 pick a class, O converts the selection between box, rotated box and polygon, Delete removes, Ctrl+Z undoes, Ctrl+S saves. Saving writes `labels_saved/` with `yolo`, `yolo_seg`, `yolo_obb`, `yolo_pose`, `dota`, `annotations` (JSON) and `coco.json`.
