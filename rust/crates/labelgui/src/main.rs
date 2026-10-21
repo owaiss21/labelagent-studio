@@ -69,6 +69,7 @@ fn primary(ui: &mut egui::Ui, text: &str, enabled: bool) -> egui::Response {
 enum Icon {
     Select,
     Box,
+    Polygon,
     Pan,
     Fit,
     ZoomIn,
@@ -92,6 +93,13 @@ fn tool_button(ui: &mut egui::Ui, icon: Icon, selected: bool, tip: &str) -> egui
             p.rect_stroke(Rect::from_center_size(c, Vec2::new(20.0, 15.0)), 2.0, st);
             for (x, y) in [(-10.0, -7.5), (10.0, -7.5), (10.0, 7.5), (-10.0, 7.5)] {
                 p.circle_filled(at(x, y), 2.4, col);
+            }
+        }
+        Icon::Polygon => {
+            let pts = vec![at(-9.0, -3.0), at(-2.0, -10.0), at(9.0, -5.0), at(7.0, 8.0), at(-6.0, 9.0)];
+            p.add(egui::Shape::closed_line(pts.clone(), st));
+            for q in pts {
+                p.circle_filled(q, 2.4, col);
             }
         }
         Icon::Pan => {
@@ -142,6 +150,79 @@ impl Shape {
         }
         r
     }
+
+    fn contains(&self, p: Pos2) -> bool {
+        if self.poly {
+            point_in_polygon(p, &self.pts)
+        } else {
+            self.bbox().contains(p)
+        }
+    }
+}
+
+fn point_in_polygon(p: Pos2, poly: &[Pos2]) -> bool {
+    let mut inside = false;
+    let n = poly.len();
+    let mut j = n.wrapping_sub(1);
+    for i in 0..n {
+        let (a, b) = (poly[i], poly[j]);
+        if (a.y > p.y) != (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x {
+            inside = !inside;
+        }
+        j = i;
+    }
+    inside
+}
+
+/// Ear-clipping triangulation of a simple polygon, so concave shapes can be filled.
+fn triangulate(p: &[Pos2]) -> Vec<[usize; 3]> {
+    let n = p.len();
+    if n < 3 {
+        return vec![];
+    }
+    let area: f32 = (0..n).map(|i| p[i].x * p[(i + 1) % n].y - p[(i + 1) % n].x * p[i].y).sum();
+    let mut idx: Vec<usize> = if area > 0.0 { (0..n).collect() } else { (0..n).rev().collect() };
+    let cross = |a: Pos2, b: Pos2, c: Pos2| (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+    let mut tris = vec![];
+    let mut guard = 0;
+    while idx.len() > 3 && guard < 20_000 {
+        guard += 1;
+        let m = idx.len();
+        let mut clipped = false;
+        for i in 0..m {
+            let (ia, ib, ic) = (idx[(i + m - 1) % m], idx[i], idx[(i + 1) % m]);
+            let (a, b, c) = (p[ia], p[ib], p[ic]);
+            if cross(a, b, c) <= 0.0 {
+                continue;
+            }
+            let blocked = idx.iter().any(|&j| j != ia && j != ib && j != ic && cross(a, b, p[j]) >= 0.0 && cross(b, c, p[j]) >= 0.0 && cross(c, a, p[j]) >= 0.0);
+            if blocked {
+                continue;
+            }
+            tris.push([ia, ib, ic]);
+            idx.remove(i);
+            clipped = true;
+            break;
+        }
+        if !clipped {
+            break;
+        }
+    }
+    if idx.len() == 3 {
+        tris.push([idx[0], idx[1], idx[2]]);
+    }
+    tris
+}
+
+fn fill_polygon(painter: &egui::Painter, screen_pts: &[Pos2], color: Color32) {
+    let mut mesh = egui::Mesh::default();
+    for q in screen_pts {
+        mesh.colored_vertex(*q, color);
+    }
+    for t in triangulate(screen_pts) {
+        mesh.add_triangle(t[0] as u32, t[1] as u32, t[2] as u32);
+    }
+    painter.add(egui::Shape::mesh(mesh));
 }
 
 fn rect_pts(r: Rect) -> Vec<Pos2> {
@@ -152,6 +233,7 @@ fn rect_pts(r: Rect) -> Vec<Pos2> {
 enum Tool {
     Select,
     Box,
+    Polygon,
     Pan,
 }
 
@@ -169,6 +251,7 @@ enum Drag {
     Move(Pos2),
     Resize(Pos2),
     Draw(Pos2),
+    Vertex(usize),
 }
 
 const SAM_SIZES: [&str; 5] = ["Off (boxes only)", "tiny", "small", "base_plus", "large"];
@@ -190,6 +273,7 @@ struct App {
     tab: Tab,
     selected: Option<usize>,
     hover_shape: Option<usize>,
+    poly_pts: Vec<Pos2>,
     drag: Drag,
     zoom: f32,
     pan: Vec2,
@@ -226,6 +310,7 @@ impl App {
             tab: Tab::Annotate,
             selected: None,
             hover_shape: None,
+            poly_pts: vec![],
             drag: Drag::None,
             zoom: 1.0,
             pan: Vec2::ZERO,
@@ -325,11 +410,11 @@ impl App {
     fn hit_test(&self, p: Pos2) -> Option<usize> {
         let list = self.shapes.get(&self.cur)?;
         if let Some(s) = self.selected {
-            if list.get(s).map(|sh| sh.bbox().contains(p)).unwrap_or(false) {
+            if list.get(s).map(|sh| sh.contains(p)).unwrap_or(false) {
                 return Some(s);
             }
         }
-        list.iter().enumerate().filter(|(_, s)| s.bbox().contains(p)).min_by(|a, b| a.1.bbox().area().partial_cmp(&b.1.bbox().area()).unwrap()).map(|(i, _)| i)
+        list.iter().enumerate().filter(|(_, s)| s.contains(p)).min_by(|a, b| a.1.bbox().area().partial_cmp(&b.1.bbox().area()).unwrap()).map(|(i, _)| i)
     }
 
     /// Read the annotation JSON files the CLI wrote (`<out>/annotations/<stem>.json`).
@@ -531,6 +616,23 @@ impl App {
         }
     }
 
+    /// Close the polygon being drawn and add it as a shape of the active class.
+    fn finish_polygon(&mut self) {
+        if self.poly_pts.len() < 3 {
+            return;
+        }
+        if self.classes.is_empty() {
+            self.classes.push("object".to_string());
+            self.active = 0;
+        }
+        self.push_undo();
+        let label = self.classes[self.active.min(self.classes.len() - 1)].clone();
+        let pts = std::mem::take(&mut self.poly_pts);
+        let list = self.shapes.entry(self.cur).or_default();
+        list.push(Shape { label, pts, poly: true, score: None });
+        self.selected = Some(list.len() - 1);
+    }
+
     fn delete_selected(&mut self) {
         if let Some(s) = self.selected.take() {
             self.push_undo();
@@ -608,6 +710,7 @@ impl eframe::App for App {
         let mut tool_key: Option<Tool> = None;
         let mut class_key: Option<usize> = None;
         let mut zoom_key = 0i32;
+        let mut enter = false;
         ctx.input(|i| {
             if !typing {
                 if i.key_pressed(Key::ArrowRight) || i.key_pressed(Key::D) {
@@ -619,8 +722,12 @@ impl eframe::App for App {
                 del = i.key_pressed(Key::Delete) || i.key_pressed(Key::Backspace);
                 fit = i.key_pressed(Key::F);
                 esc = i.key_pressed(Key::Escape);
+                enter = i.key_pressed(Key::Enter);
                 if i.key_pressed(Key::V) {
                     tool_key = Some(Tool::Select);
+                }
+                if i.key_pressed(Key::P) {
+                    tool_key = Some(Tool::Polygon);
                 }
                 if i.key_pressed(Key::B) {
                     tool_key = Some(Tool::Box);
@@ -651,6 +758,9 @@ impl eframe::App for App {
         if let Some(t) = tool_key {
             self.tool = t;
         }
+        if self.tool != Tool::Polygon {
+            self.poly_pts.clear();
+        }
         if let Some(k) = class_key {
             self.set_active_class(k);
         }
@@ -659,6 +769,10 @@ impl eframe::App for App {
         }
         if esc {
             self.selected = None;
+            self.poly_pts.clear();
+        }
+        if enter && self.tool == Tool::Polygon {
+            self.finish_polygon();
         }
         if undo {
             if let Some((i, list)) = self.undo.pop() {
@@ -670,7 +784,11 @@ impl eframe::App for App {
             self.save();
         }
         if del {
-            self.delete_selected();
+            if self.poly_pts.is_empty() {
+                self.delete_selected();
+            } else {
+                self.poly_pts.pop();
+            }
         }
 
         let n_images = self.images.len();
@@ -765,6 +883,9 @@ impl eframe::App for App {
             }
             if tool_button(ui, Icon::Box, self.tool == Tool::Box, "Draw box (B)").clicked() {
                 self.tool = Tool::Box;
+            }
+            if tool_button(ui, Icon::Polygon, self.tool == Tool::Polygon, "Draw polygon (P)").clicked() {
+                self.tool = Tool::Polygon;
             }
             if tool_button(ui, Icon::Pan, self.tool == Tool::Pan, "Pan (H)").clicked() {
                 self.tool = Tool::Pan;
@@ -965,12 +1086,19 @@ impl eframe::App for App {
                     let p = img_of(sp);
                     match self.tool {
                         Tool::Box => self.drag = Drag::Draw(p),
-                        Tool::Pan => self.drag = Drag::Pan,
+                        Tool::Pan | Tool::Polygon => self.drag = Drag::Pan,
                         Tool::Select => {
                             let mut mode = Drag::None;
                             if let Some(si) = self.selected {
                                 if let Some(sh) = self.shapes.get(&self.cur).and_then(|l| l.get(si)) {
-                                    if !sh.poly {
+                                    if sh.poly {
+                                        for (k, c) in sh.pts.iter().enumerate() {
+                                            if (to_screen(*c) - sp).length() < 10.0 {
+                                                mode = Drag::Vertex(k);
+                                                break;
+                                            }
+                                        }
+                                    } else {
                                         let b = sh.bbox();
                                         let cs = [b.left_top(), b.right_top(), b.right_bottom(), b.left_bottom()];
                                         for (k, c) in cs.iter().enumerate() {
@@ -1018,6 +1146,16 @@ impl eframe::App for App {
                             }
                         }
                     }
+                    Drag::Vertex(k) => {
+                        if let (Some(sp), Some(si)) = (pointer, self.selected) {
+                            let p = img_of(sp);
+                            let p = Pos2::new(p.x.clamp(0.0, self.img_size.x), p.y.clamp(0.0, self.img_size.y));
+                            let cur = self.cur;
+                            if let Some(pt) = self.shapes.get_mut(&cur).and_then(|l| l.get_mut(si)).and_then(|sh| sh.pts.get_mut(k)) {
+                                *pt = p;
+                            }
+                        }
+                    }
                     Drag::Resize(anchor) => {
                         if let (Some(sp), Some(si)) = (pointer, self.selected) {
                             let p = img_of(sp);
@@ -1050,6 +1188,20 @@ impl eframe::App for App {
                 }
                 self.drag = Drag::None;
             }
+            if self.tool == Tool::Polygon && resp.clicked_by(PointerButton::Primary) {
+                if let Some(sp) = resp.interact_pointer_pos() {
+                    let p = img_of(sp);
+                    let p = Pos2::new(p.x.clamp(0.0, self.img_size.x), p.y.clamp(0.0, self.img_size.y));
+                    if resp.double_clicked() {
+                        self.poly_pts.pop();
+                        self.finish_polygon();
+                    } else if self.poly_pts.len() >= 3 && (to_screen(self.poly_pts[0]) - sp).length() < 12.0 {
+                        self.finish_polygon();
+                    } else {
+                        self.poly_pts.push(p);
+                    }
+                }
+            }
             if resp.clicked_by(PointerButton::Primary) && self.tool == Tool::Select {
                 if let Some(sp) = resp.interact_pointer_pos() {
                     self.selected = self.hit_test(img_of(sp));
@@ -1059,7 +1211,7 @@ impl eframe::App for App {
             // cursor
             if resp.hovered() {
                 let icon = match (self.tool, self.drag) {
-                    (Tool::Box, _) => CursorIcon::Crosshair,
+                    (Tool::Box | Tool::Polygon, _) => CursorIcon::Crosshair,
                     (Tool::Pan, Drag::Pan) | (_, Drag::Pan) => CursorIcon::Grabbing,
                     (Tool::Pan, _) => CursorIcon::Grab,
                     (_, Drag::Move(_)) => CursorIcon::Move,
@@ -1083,6 +1235,7 @@ impl eframe::App for App {
                     let b = Rect::from_min_max(to_screen(s.bbox().min), to_screen(s.bbox().max));
                     if s.poly {
                         let pts: Vec<Pos2> = s.pts.iter().map(|p| to_screen(*p)).collect();
+                        fill_polygon(&painter, &pts, col.gamma_multiply(if sel { 0.28 } else if hov { 0.2 } else { 0.1 }));
                         painter.add(egui::Shape::closed_line(pts, stroke));
                     } else {
                         painter.rect_filled(b, 2.0, col.gamma_multiply(if sel { 0.22 } else if hov { 0.16 } else { 0.07 }));
@@ -1096,10 +1249,12 @@ impl eframe::App for App {
                     let chip = Rect::from_min_size(b.left_top() - Vec2::new(0.0, galley.size().y + 6.0), galley.size() + Vec2::new(10.0, 4.0));
                     painter.rect_filled(chip, 4.0, col);
                     painter.galley(chip.min + Vec2::new(5.0, 2.0), galley, Color32::BLACK);
-                    if sel && !s.poly {
-                        for c in [b.left_top(), b.right_top(), b.right_bottom(), b.left_bottom()] {
-                            painter.rect_filled(Rect::from_center_size(c, Vec2::splat(9.0)), 2.0, Color32::WHITE);
-                            painter.rect_stroke(Rect::from_center_size(c, Vec2::splat(9.0)), 2.0, Stroke::new(1.5, col));
+                    if sel {
+                        let handles: Vec<Pos2> = if s.poly { s.pts.iter().map(|p| to_screen(*p)).collect() } else { vec![b.left_top(), b.right_top(), b.right_bottom(), b.left_bottom()] };
+                        let size = if s.poly { 7.0 } else { 9.0 };
+                        for c in handles {
+                            painter.rect_filled(Rect::from_center_size(c, Vec2::splat(size)), 2.0, Color32::WHITE);
+                            painter.rect_stroke(Rect::from_center_size(c, Vec2::splat(size)), 2.0, Stroke::new(1.5, col));
                         }
                     }
                 }
@@ -1116,6 +1271,35 @@ impl eframe::App for App {
                 let r = Rect::from_two_pos(to_screen(a), p);
                 painter.rect_filled(r, 2.0, col.gamma_multiply(0.18));
                 painter.rect_stroke(r, 2.0, Stroke::new(2.0, col));
+            }
+            if self.tool == Tool::Polygon {
+                let col = self.classes.get(self.active).map(|c| class_color(&self.classes, c)).unwrap_or(ACCENT);
+                let pts: Vec<Pos2> = self.poly_pts.iter().map(|p| to_screen(*p)).collect();
+                if pts.len() >= 3 {
+                    fill_polygon(&painter, &pts, col.gamma_multiply(0.18));
+                }
+                for w in pts.windows(2) {
+                    painter.line_segment([w[0], w[1]], Stroke::new(2.0, col));
+                }
+                if let (Some(last), Some(p)) = (pts.last(), resp.hover_pos()) {
+                    painter.line_segment([*last, p], Stroke::new(1.5, col.gamma_multiply(0.7)));
+                }
+                for (i, q) in pts.iter().enumerate() {
+                    painter.circle_filled(*q, if i == 0 { 6.0 } else { 4.0 }, if i == 0 { Color32::WHITE } else { col });
+                    painter.circle_stroke(*q, if i == 0 { 6.0 } else { 4.0 }, Stroke::new(1.5, col));
+                }
+            }
+            // tool hint
+            let hint = match self.tool {
+                Tool::Box => Some("Drag to draw a box"),
+                Tool::Polygon => Some(if self.poly_pts.len() >= 3 { "Click the first point or press Enter to close, Backspace removes a point" } else { "Click to add points" }),
+                _ => None,
+            };
+            if let Some(h) = hint {
+                let galley = painter.layout_no_wrap(h.to_string(), FontId::proportional(13.0), TEXT);
+                let hr = Rect::from_center_size(Pos2::new(rect.center().x, rect.top() + 26.0), galley.size() + Vec2::new(28.0, 14.0));
+                painter.rect_filled(hr, 16.0, Color32::from_black_alpha(170));
+                painter.galley(hr.min + Vec2::new(14.0, 7.0), galley, TEXT);
             }
             // zoom readout
             let z = format!("{:.0}%", self.zoom * 100.0);
