@@ -147,21 +147,21 @@ Part 2 M6 can start in parallel with Part 1 only if it is independent of the RE;
 
 The released tool is a lightweight desktop labeller, not only a CLI. Model size (SAM2 Tiny to Large, detector precision) and execution provider (CPU or GPU) are user-selectable. No weights are bundled; they download from their original publishers.
 
-| R | Deliverable | Notes |
-|---|-------------|-------|
-| R1 | Desktop GUI (Rust, egui by default) | image list, canvas, class panel, project open/save |
-| R2 | Manual tools | box, polygon, brush/eraser, edit and delete, undo/redo |
-| R3 | Interactive SAM | click and box prompts, model-size picker |
-| R4 | Auto-label from text | the existing pipeline behind a dialog, review queue |
-| R5 | Export | YOLO det/seg, COCO det/seg, VOC; verified round-trip |
-| R6 | OBB | rotated boxes, DOTA and YOLO-OBB export |
-| R7 | Pose / keypoints | skeleton templates, COCO keypoints and YOLO-Pose export |
-| R8 | Video | frame stepping, propagation of labels between frames |
-| R9 | OCR | text-region boxes plus transcription |
+| R | Deliverable | Status |
+|---|-------------|--------|
+| R1 | Desktop GUI (Rust, egui) | done: folder browser, canvas with zoom and pan, class and annotation lists, filmstrip |
+| R2 | Manual tools | done: box, polygon, rotated box, keypoints, move and resize, vertex and joint editing, undo and redo |
+| R3 | Interactive SAM | done: click, right-click and box prompts, mask to polygon or rotated box, model-size picker |
+| R4 | Auto-label from text | done: phrase to boxes (and polygons with a segmenter) for the whole folder, plus the agent panel |
+| R5 | Export | done: YOLO detect, YOLO-seg, YOLO-OBB, YOLO-Pose, DOTA, COCO with polygons and keypoints; VOC not yet |
+| R6 | OBB | done: rotation handle, corner resize, conversion from boxes, polygons and masks |
+| R7 | Pose / keypoints | done for manual labelling with the 17-point person skeleton; automatic pose and custom skeletons not yet |
+| R8 | Video | not started: frame stepping, propagation of labels between frames |
+| R9 | OCR | not started: text-region boxes plus transcription |
 
 Label quality goal for the agent: every class near the human-label ceiling on held-out data. Work items: box-style calibration from a few corrected boxes, re-prompting with a revised phrase, per-class error sheets (`demo/diagnose.py`).
 
-Open choices (defaults applied unless changed): GUI toolkit egui, license Apache-2.0, GUI after the demo.
+Decided: GUI toolkit egui, license Apache-2.0.
 
 ## Decisions
 
