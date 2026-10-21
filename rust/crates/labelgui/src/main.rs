@@ -1,12 +1,126 @@
-//! Basic desktop labeller: browse a folder, draw and edit boxes, auto-label from a sentence, save YOLO + JSON.
-use eframe::egui::{self, Color32, Key, Pos2, Rect, Sense, Stroke, TextureHandle, Vec2};
+//! Label Studio: a lightweight desktop labeller. Browse a folder, draw and edit boxes, auto-label from a phrase,
+//! run the agent from one sentence, save YOLO + JSON.
+use eframe::egui::{self, Align, Align2, Color32, CursorIcon, FontId, Key, Layout, PointerButton, Pos2, Rect, RichText, Rounding, Sense, Stroke, TextStyle, TextureHandle, Vec2};
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::io::{BufRead, BufReader};
-use std::process::Stdio;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::mpsc::{channel, Receiver};
 
+// ---- theme ------------------------------------------------------------------------------------------------
+const BG: Color32 = Color32::from_rgb(13, 13, 18);
+const PANEL: Color32 = Color32::from_rgb(24, 24, 32);
+const PANEL2: Color32 = Color32::from_rgb(33, 33, 44);
+const HOVER: Color32 = Color32::from_rgb(45, 45, 60);
+const BORDER: Color32 = Color32::from_rgb(46, 46, 60);
+const ACCENT: Color32 = Color32::from_rgb(122, 66, 240);
+const TEXT: Color32 = Color32::from_rgb(234, 234, 242);
+const MUTED: Color32 = Color32::from_rgb(152, 152, 170);
+const PALETTE: [(u8, u8, u8); 8] = [(255, 99, 110), (52, 211, 130), (84, 160, 255), (255, 178, 64), (176, 108, 240), (34, 204, 204), (255, 110, 200), (170, 210, 60)];
+
+fn apply_theme(ctx: &egui::Context) {
+    let mut v = egui::Visuals::dark();
+    v.panel_fill = PANEL;
+    v.window_fill = PANEL;
+    v.extreme_bg_color = BG;
+    v.faint_bg_color = PANEL2;
+    v.selection.bg_fill = ACCENT;
+    v.selection.stroke = Stroke::new(1.0, Color32::WHITE);
+    v.window_rounding = Rounding::same(10.0);
+    v.widgets.noninteractive.bg_fill = PANEL;
+    v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, BORDER);
+    v.widgets.noninteractive.fg_stroke = Stroke::new(1.0, TEXT);
+    for (w, fill, stroke) in [(&mut v.widgets.inactive, PANEL2, BORDER), (&mut v.widgets.hovered, HOVER, Color32::from_rgb(78, 78, 100)), (&mut v.widgets.active, ACCENT, ACCENT)] {
+        w.bg_fill = fill;
+        w.weak_bg_fill = fill;
+        w.bg_stroke = Stroke::new(1.0, stroke);
+        w.fg_stroke = Stroke::new(1.0, TEXT);
+        w.rounding = Rounding::same(7.0);
+    }
+    ctx.set_visuals(v);
+    ctx.style_mut(|s| {
+        s.spacing.item_spacing = Vec2::new(8.0, 8.0);
+        s.spacing.button_padding = Vec2::new(12.0, 7.0);
+        s.spacing.interact_size.y = 32.0;
+        s.text_styles.insert(TextStyle::Body, FontId::proportional(14.0));
+        s.text_styles.insert(TextStyle::Button, FontId::proportional(14.0));
+        s.text_styles.insert(TextStyle::Small, FontId::proportional(12.0));
+        s.text_styles.insert(TextStyle::Heading, FontId::proportional(17.0));
+        s.text_styles.insert(TextStyle::Monospace, FontId::monospace(12.0));
+    });
+}
+
+fn class_color(classes: &[String], label: &str) -> Color32 {
+    let i = classes.iter().position(|c| c == label).unwrap_or_else(|| label.bytes().fold(0usize, |a, b| a.wrapping_mul(31).wrapping_add(b as usize)));
+    let (r, g, b) = PALETTE[i % PALETTE.len()];
+    Color32::from_rgb(r, g, b)
+}
+
+fn section(ui: &mut egui::Ui, text: &str) {
+    ui.add_space(6.0);
+    ui.label(RichText::new(text.to_uppercase()).size(11.0).color(MUTED).strong());
+}
+
+fn primary(ui: &mut egui::Ui, text: &str, enabled: bool) -> egui::Response {
+    ui.add_enabled(enabled, egui::Button::new(RichText::new(text).color(Color32::WHITE).strong()).fill(ACCENT).stroke(Stroke::NONE).rounding(7.0))
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Icon {
+    Select,
+    Box,
+    Pan,
+    Fit,
+    ZoomIn,
+    ZoomOut,
+}
+
+fn tool_button(ui: &mut egui::Ui, icon: Icon, selected: bool, tip: &str) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(44.0), Sense::click());
+    let fill = if selected { ACCENT } else if resp.hovered() { HOVER } else { Color32::TRANSPARENT };
+    ui.painter().rect_filled(rect, 9.0, fill);
+    let c = rect.center();
+    let col = if selected { Color32::WHITE } else { TEXT };
+    let st = Stroke::new(1.8, col);
+    let p = ui.painter();
+    let at = |x: f32, y: f32| c + Vec2::new(x, y);
+    match icon {
+        Icon::Select => {
+            p.add(egui::Shape::closed_line(vec![at(-5.0, -9.0), at(-5.0, 8.0), at(-1.0, 4.0), at(2.5, 11.0), at(5.5, 9.5), at(2.0, 3.0), at(7.5, 3.0)], st));
+        }
+        Icon::Box => {
+            p.rect_stroke(Rect::from_center_size(c, Vec2::new(20.0, 15.0)), 2.0, st);
+            for (x, y) in [(-10.0, -7.5), (10.0, -7.5), (10.0, 7.5), (-10.0, 7.5)] {
+                p.circle_filled(at(x, y), 2.4, col);
+            }
+        }
+        Icon::Pan => {
+            for (dx, dy) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
+                let tip = at(dx * 10.0, dy * 10.0);
+                p.line_segment([c, tip], st);
+                let (px, py) = (-dy, dx);
+                p.line_segment([tip, tip - Vec2::new(dx * 4.0, dy * 4.0) + Vec2::new(px * 3.5, py * 3.5)], st);
+                p.line_segment([tip, tip - Vec2::new(dx * 4.0, dy * 4.0) - Vec2::new(px * 3.5, py * 3.5)], st);
+            }
+        }
+        Icon::Fit => {
+            for (sx, sy) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+                let k = at(sx * 9.0, sy * 9.0);
+                p.line_segment([k, k - Vec2::new(sx * 6.0, 0.0)], st);
+                p.line_segment([k, k - Vec2::new(0.0, sy * 6.0)], st);
+            }
+        }
+        Icon::ZoomIn | Icon::ZoomOut => {
+            p.line_segment([at(-7.0, 0.0), at(7.0, 0.0)], st);
+            if icon == Icon::ZoomIn {
+                p.line_segment([at(0.0, -7.0), at(0.0, 7.0)], st);
+            }
+        }
+    }
+    resp.on_hover_text(tip)
+}
+
+// ---- model ------------------------------------------------------------------------------------------------
 enum AgentMsg {
     Line(String),
     Done(Result<PathBuf, String>),
@@ -30,13 +144,34 @@ impl Shape {
     }
 }
 
+fn rect_pts(r: Rect) -> Vec<Pos2> {
+    vec![r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom()]
+}
+
 #[derive(PartialEq, Clone, Copy)]
 enum Tool {
     Select,
     Box,
+    Pan,
 }
 
-const SAM_SIZES: [&str; 5] = ["off (boxes only)", "tiny", "small", "base_plus", "large"];
+#[derive(PartialEq, Clone, Copy)]
+enum Tab {
+    Annotate,
+    Auto,
+    Agent,
+}
+
+#[derive(Clone, Copy)]
+enum Drag {
+    None,
+    Pan,
+    Move(Pos2),
+    Resize(Pos2),
+    Draw(Pos2),
+}
+
+const SAM_SIZES: [&str; 5] = ["Off (boxes only)", "tiny", "small", "base_plus", "large"];
 
 struct App {
     folder_text: String,
@@ -44,16 +179,20 @@ struct App {
     cur: usize,
     tex: Option<TextureHandle>,
     img_size: Vec2,
+    thumbs: HashMap<usize, TextureHandle>,
+    scroll_strip: bool,
     shapes: HashMap<usize, Vec<Shape>>,
     undo: Vec<(usize, Vec<Shape>)>,
     classes: Vec<String>,
     active: usize,
     new_class: String,
     tool: Tool,
+    tab: Tab,
     selected: Option<usize>,
+    hover_shape: Option<usize>,
+    drag: Drag,
     zoom: f32,
     pan: Vec2,
-    drag_start: Option<Pos2>,
     prompt: String,
     threshold: f32,
     sam: usize,
@@ -67,13 +206,6 @@ struct App {
     agent_log: Vec<String>,
 }
 
-fn color_for(label: &str) -> Color32 {
-    let h = label.bytes().fold(7u32, |a, b| a.wrapping_mul(31).wrapping_add(b as u32));
-    let pal = [(230, 57, 70), (29, 158, 117), (69, 123, 224), (240, 160, 30), (155, 89, 182), (23, 165, 188), (214, 80, 160)];
-    let (r, g, b) = pal[(h % pal.len() as u32) as usize];
-    Color32::from_rgb(r, g, b)
-}
-
 impl App {
     fn new() -> Self {
         let home = std::env::var("LABEL_HOME").unwrap_or_else(|_| format!("{}/r3a", std::env::var("HOME").unwrap_or_default()));
@@ -83,22 +215,26 @@ impl App {
             cur: 0,
             tex: None,
             img_size: Vec2::ZERO,
+            thumbs: HashMap::new(),
+            scroll_strip: true,
             shapes: HashMap::new(),
             undo: vec![],
             classes: vec![],
             active: 0,
             new_class: String::new(),
             tool: Tool::Select,
+            tab: Tab::Annotate,
             selected: None,
+            hover_shape: None,
+            drag: Drag::None,
             zoom: 1.0,
             pan: Vec2::ZERO,
-            drag_start: None,
             prompt: String::new(),
             threshold: 0.30,
             sam: 0,
             cuda: true,
             home_text: home,
-            status: "Open a folder of images.".into(),
+            status: String::new(),
             job: None,
             first_frame: true,
             sentence: String::new(),
@@ -122,17 +258,19 @@ impl App {
         files.sort();
         self.images = files;
         self.shapes.clear();
+        self.thumbs.clear();
         self.undo.clear();
         self.classes.clear();
         self.cur = 0;
-        self.status = format!("{} images", self.images.len());
+        self.status = format!("Opened {} images", self.images.len());
         self.load_current(ctx);
     }
 
     fn load_current(&mut self, ctx: &egui::Context) {
         self.selected = None;
-        self.zoom = 1.0;
-        self.pan = Vec2::ZERO;
+        self.drag = Drag::None;
+        self.scroll_strip = true;
+        self.fit();
         let Some(path) = self.images.get(self.cur) else { return };
         match image::open(path) {
             Ok(img) => {
@@ -144,6 +282,28 @@ impl App {
             }
             Err(e) => self.status = format!("Cannot read image: {e}"),
         }
+    }
+
+    fn load_thumb(&mut self, ctx: &egui::Context, i: usize) {
+        if let Some(path) = self.images.get(i) {
+            if let Ok(img) = image::open(path) {
+                let t = img.thumbnail(168, 168).to_rgba8();
+                let ci = egui::ColorImage::from_rgba_unmultiplied([t.width() as usize, t.height() as usize], t.as_raw());
+                self.thumbs.insert(i, ctx.load_texture(format!("t{i}"), ci, egui::TextureOptions::LINEAR));
+            }
+        }
+    }
+
+    fn goto(&mut self, ctx: &egui::Context, i: usize) {
+        if !self.images.is_empty() && i < self.images.len() && i != self.cur {
+            self.cur = i;
+            self.load_current(ctx);
+        }
+    }
+
+    fn fit(&mut self) {
+        self.zoom = 1.0;
+        self.pan = Vec2::ZERO;
     }
 
     fn class_index(&mut self, label: &str) -> usize {
@@ -160,6 +320,16 @@ impl App {
         if self.undo.len() > 200 {
             self.undo.remove(0);
         }
+    }
+
+    fn hit_test(&self, p: Pos2) -> Option<usize> {
+        let list = self.shapes.get(&self.cur)?;
+        if let Some(s) = self.selected {
+            if list.get(s).map(|sh| sh.bbox().contains(p)).unwrap_or(false) {
+                return Some(s);
+            }
+        }
+        list.iter().enumerate().filter(|(_, s)| s.bbox().contains(p)).min_by(|a, b| a.1.bbox().area().partial_cmp(&b.1.bbox().area()).unwrap()).map(|(i, _)| i)
     }
 
     /// Read the annotation JSON files the CLI wrote (`<out>/annotations/<stem>.json`).
@@ -187,6 +357,7 @@ impl App {
         }
         self.status = format!("Auto-label done: {loaded} shapes");
         self.load_current(ctx);
+        self.tab = Tab::Annotate;
     }
 
     fn run_autolabel(&mut self, ctx: &egui::Context) {
@@ -218,16 +389,7 @@ impl App {
         let ctx2 = ctx.clone();
         std::thread::spawn(move || {
             let mut cmd = Command::new(&cli);
-            cmd.args(["label-folder"])
-                .arg(det)
-                .arg(tok)
-                .arg(enc)
-                .arg(dec)
-                .arg(&folder)
-                .arg(&prompt)
-                .arg(&classes_file)
-                .arg(&out)
-                .arg(format!("{thr}"));
+            cmd.args(["label-folder"]).arg(det).arg(tok).arg(enc).arg(dec).arg(&folder).arg(&prompt).arg(&classes_file).arg(&out).arg(format!("{thr}"));
             if cuda {
                 cmd.env("ORT_DYLIB_PATH", capi.join("libonnxruntime.so.1.31.0")).env("LD_LIBRARY_PATH", ld).env("LABEL_EP", "cuda");
             }
@@ -241,12 +403,11 @@ impl App {
         });
     }
 
-
     fn run_agent(&mut self, ctx: &egui::Context) {
         let home = PathBuf::from(self.home_text.trim());
         let folder = PathBuf::from(self.folder_text.trim());
         if self.sentence.trim().is_empty() || self.images.is_empty() {
-            self.status = "Open a folder and type a sentence for the agent.".into();
+            self.status = "Open a folder and describe the job for the agent.".into();
             return;
         }
         let out = folder.parent().unwrap_or(Path::new(".")).join("agent_run");
@@ -317,13 +478,14 @@ impl App {
                 let label = classes.get(v[0] as usize).cloned().unwrap_or_else(|| format!("class{}", v[0]));
                 self.class_index(&label);
                 let (cx, cy, bw, bh) = (v[1] * w, v[2] * h, v[3] * w, v[4] * h);
-                list.push(Shape { label, pts: vec![Pos2::new(cx - bw / 2.0, cy - bh / 2.0), Pos2::new(cx + bw / 2.0, cy + bh / 2.0)], poly: false, score: None });
+                list.push(Shape { label, pts: rect_pts(Rect::from_min_max(Pos2::new(cx - bw / 2.0, cy - bh / 2.0), Pos2::new(cx + bw / 2.0, cy + bh / 2.0))), poly: false, score: None });
             }
             n += list.len();
             self.shapes.insert(i, list);
         }
         self.status = format!("Agent done: {n} reviewed boxes loaded");
         self.load_current(ctx);
+        self.tab = Tab::Annotate;
     }
 
     fn save(&mut self) {
@@ -333,6 +495,7 @@ impl App {
             self.status = "Cannot create output folder".into();
             return;
         }
+        let mut n = 0;
         for (i, img) in self.images.iter().enumerate() {
             let stem = img.file_stem().and_then(|s| s.to_str()).unwrap_or("x");
             let Some(list) = self.shapes.get(&i) else { continue };
@@ -344,17 +507,59 @@ impl App {
                 let ci = self.classes.iter().position(|c| *c == s.label).unwrap_or(0);
                 y += &format!("{} {:.6} {:.6} {:.6} {:.6}\n", ci, (b.center().x / w), (b.center().y / h), b.width() / w, b.height() / h);
                 shapes.push(serde_json::json!({"label": s.label, "score": s.score, "points": s.pts.iter().map(|p| [p.x, p.y]).collect::<Vec<_>>(), "shape_type": if s.poly {"polygon"} else {"rectangle"}}));
+                n += 1;
             }
             let _ = std::fs::write(ydir.join(format!("{stem}.txt")), y);
             let _ = std::fs::write(jdir.join(format!("{stem}.json")), serde_json::to_string_pretty(&serde_json::json!({"imagePath": img.file_name().and_then(|n| n.to_str()), "imageWidth": w, "imageHeight": h, "shapes": shapes})).unwrap_or_default());
         }
         let _ = std::fs::write(out.join("classes.txt"), self.classes.join("\n") + "\n");
-        self.status = format!("Saved to {}", out.display());
+        self.status = format!("Saved {n} labels to {}", out.display());
+    }
+
+    fn set_active_class(&mut self, i: usize) {
+        if i >= self.classes.len() {
+            return;
+        }
+        self.active = i;
+        if let Some(s) = self.selected {
+            self.push_undo();
+            let label = self.classes[i].clone();
+            if let Some(sh) = self.shapes.get_mut(&self.cur).and_then(|v| v.get_mut(s)) {
+                sh.label = label;
+            }
+        }
+    }
+
+    fn delete_selected(&mut self) {
+        if let Some(s) = self.selected.take() {
+            self.push_undo();
+            if let Some(l) = self.shapes.get_mut(&self.cur) {
+                if s < l.len() {
+                    l.remove(s);
+                }
+            }
+        }
+    }
+
+    fn zoom_about(&mut self, factor: f32, canvas: Rect, at: Pos2) {
+        if self.img_size.x <= 0.0 {
+            return;
+        }
+        let fit = ((canvas.width() - 48.0) / self.img_size.x).min((canvas.height() - 48.0) / self.img_size.y);
+        let old = fit * self.zoom;
+        let origin = canvas.center() - self.img_size * old * 0.5 + self.pan;
+        let img_pt = ((at - origin) / old).to_pos2();
+        self.zoom = (self.zoom * factor).clamp(0.3, 24.0);
+        let new = fit * self.zoom;
+        let want_origin: Pos2 = at - img_pt.to_vec2() * new;
+        let base: Pos2 = canvas.center() - self.img_size * new * 0.5;
+        self.pan = want_origin - base;
     }
 }
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        // background jobs
         if let Some(rx) = &self.job {
             if let Ok(res) = rx.try_recv() {
                 self.job = None;
@@ -394,8 +599,14 @@ impl eframe::App for App {
                 }
             }
         }
-        let (mut nav, mut del, mut undo, mut save) = (0i32, false, false, false);
+
+        // keyboard
         let typing = ctx.wants_keyboard_input();
+        let mut nav = 0i32;
+        let (mut del, mut undo, mut save, mut fit, mut esc) = (false, false, false, false, false);
+        let mut tool_key: Option<Tool> = None;
+        let mut class_key: Option<usize> = None;
+        let mut zoom_key = 0i32;
         ctx.input(|i| {
             if !typing {
                 if i.key_pressed(Key::ArrowRight) || i.key_pressed(Key::D) {
@@ -405,16 +616,48 @@ impl eframe::App for App {
                     nav = -1;
                 }
                 del = i.key_pressed(Key::Delete) || i.key_pressed(Key::Backspace);
+                fit = i.key_pressed(Key::F);
+                esc = i.key_pressed(Key::Escape);
+                if i.key_pressed(Key::V) {
+                    tool_key = Some(Tool::Select);
+                }
                 if i.key_pressed(Key::B) {
-                    nav = 0;
+                    tool_key = Some(Tool::Box);
+                }
+                if i.key_pressed(Key::H) {
+                    tool_key = Some(Tool::Pan);
+                }
+                if i.key_pressed(Key::Plus) || i.key_pressed(Key::Equals) {
+                    zoom_key = 1;
+                }
+                if i.key_pressed(Key::Minus) {
+                    zoom_key = -1;
+                }
+                for (k, n) in [(Key::Num1, 0), (Key::Num2, 1), (Key::Num3, 2), (Key::Num4, 3), (Key::Num5, 4), (Key::Num6, 5), (Key::Num7, 6), (Key::Num8, 7), (Key::Num9, 8)] {
+                    if i.key_pressed(k) {
+                        class_key = Some(n);
+                    }
                 }
             }
             undo = i.modifiers.command && i.key_pressed(Key::Z);
             save = i.modifiers.command && i.key_pressed(Key::S);
         });
         if nav != 0 && !self.images.is_empty() {
-            self.cur = ((self.cur as i32 + nav).rem_euclid(self.images.len() as i32)) as usize;
-            self.load_current(ctx);
+            let n = self.images.len() as i32;
+            let next = (self.cur as i32 + nav).rem_euclid(n) as usize;
+            self.goto(ctx, next);
+        }
+        if let Some(t) = tool_key {
+            self.tool = t;
+        }
+        if let Some(k) = class_key {
+            self.set_active_class(k);
+        }
+        if fit {
+            self.fit();
+        }
+        if esc {
+            self.selected = None;
         }
         if undo {
             if let Some((i, list)) = self.undo.pop() {
@@ -426,199 +669,499 @@ impl eframe::App for App {
             self.save();
         }
         if del {
-            if let Some(s) = self.selected.take() {
-                self.push_undo();
-                if let Some(l) = self.shapes.get_mut(&self.cur) {
-                    if s < l.len() {
-                        l.remove(s);
-                    }
-                }
-            }
+            self.delete_selected();
         }
 
-        egui::TopBottomPanel::top("top").show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                ui.label("Agent: describe the job");
-                ui.add(egui::TextEdit::singleline(&mut self.sentence).hint_text("e.g. Label every worker's hard hat, and flag anyone who is not wearing one.").desired_width(560.0));
-                if ui.add_enabled(self.agent_rx.is_none(), egui::Button::new("Run agent")).clicked() {
-                    self.run_agent(ctx);
-                }
-            });
-            ui.horizontal(|ui| {
-                ui.label("Folder");
-                let r = ui.add(egui::TextEdit::singleline(&mut self.folder_text).desired_width(360.0));
+        let n_images = self.images.len();
+        let counts: Vec<usize> = self.classes.iter().map(|c| self.shapes.get(&self.cur).map(|l| l.iter().filter(|s| &s.label == c).count()).unwrap_or(0)).collect();
+        let mut go_to: Option<usize> = None;
+        let mut do_save = false;
+        let mut do_open = false;
+        let mut do_auto = false;
+        let mut do_agent = false;
+        let mut zoom_btn = 0i32;
+        let mut do_fit = false;
+        self.hover_shape = None;
+
+        // header
+        egui::TopBottomPanel::top("header").exact_height(54.0).frame(egui::Frame::none().fill(PANEL).inner_margin(egui::Margin::symmetric(16.0, 0.0)).stroke(Stroke::new(1.0, BORDER))).show(ctx, |ui| {
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                ui.label(RichText::new("Label Studio").size(17.0).strong().color(TEXT));
+                ui.add_space(14.0);
+                let r = ui.add(egui::TextEdit::singleline(&mut self.folder_text).hint_text("Path to a folder of images").desired_width(320.0).margin(Vec2::new(10.0, 7.0)));
                 if ui.button("Open").clicked() || (r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter))) {
-                    self.open_folder(ctx);
+                    do_open = true;
                 }
-                ui.separator();
-                ui.selectable_value(&mut self.tool, Tool::Select, "Select");
-                ui.selectable_value(&mut self.tool, Tool::Box, "Box");
-                ui.separator();
-                if ui.button("Save").clicked() {
-                    self.save();
+                ui.add_space(10.0);
+                if ui.add_enabled(n_images > 0, egui::Button::new("‹")).clicked() {
+                    go_to = Some((self.cur + n_images - 1) % n_images.max(1));
                 }
-            });
-            ui.horizontal(|ui| {
-                ui.label("Label with a sentence");
-                ui.add(egui::TextEdit::singleline(&mut self.prompt).hint_text("e.g. head. hard hat").desired_width(260.0));
-                ui.label("threshold");
-                ui.add(egui::DragValue::new(&mut self.threshold).speed(0.01).range(0.01..=0.95));
-                ui.label("segmenter");
-                egui::ComboBox::from_id_salt("sam").selected_text(SAM_SIZES[self.sam]).show_ui(ui, |ui| {
-                    for (i, n) in SAM_SIZES.iter().enumerate() {
-                        ui.selectable_value(&mut self.sam, i, *n);
+                ui.label(RichText::new(format!("{} / {}", if n_images == 0 { 0 } else { self.cur + 1 }, n_images)).strong());
+                if ui.add_enabled(n_images > 0, egui::Button::new("›")).clicked() {
+                    go_to = Some((self.cur + 1) % n_images.max(1));
+                }
+                if let Some(p) = self.images.get(self.cur) {
+                    ui.label(RichText::new(p.file_name().and_then(|n| n.to_str()).unwrap_or("")).color(MUTED));
+                }
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if primary(ui, "Save", n_images > 0).clicked() {
+                        do_save = true;
+                    }
+                    if !self.status.is_empty() {
+                        ui.label(RichText::new(&self.status).size(13.0).color(MUTED));
                     }
                 });
-                ui.label("device");
-                egui::ComboBox::from_id_salt("dev").selected_text(if self.cuda { "GPU (CUDA)" } else { "CPU" }).show_ui(ui, |ui| {
-                    ui.selectable_value(&mut self.cuda, true, "GPU (CUDA)");
-                    ui.selectable_value(&mut self.cuda, false, "CPU");
-                });
-                if ui.add_enabled(self.job.is_none(), egui::Button::new("Auto-label folder")).clicked() {
-                    self.run_autolabel(ctx);
-                }
             });
         });
-        if !self.agent_log.is_empty() {
-            egui::TopBottomPanel::bottom("agentlog").show(ctx, |ui| {
-                for l in self.agent_log.iter().rev().take(6).rev() {
-                    ui.monospace(l);
-                }
-            });
-        }
-        egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
-            ui.label(format!("{}   |   image {}/{}   |   keys: A/D prev/next, Del delete, Ctrl+Z undo, Ctrl+S save", self.status, self.cur + 1, self.images.len().max(1)));
-        });
-        egui::SidePanel::left("files").default_width(250.0).show(ctx, |ui| {
-            ui.heading("Images");
-            egui::ScrollArea::vertical().id_salt("files").max_height(ui.available_height() * 0.55).show(ui, |ui| {
-                let mut go = None;
-                for (i, p) in self.images.iter().enumerate() {
-                    let n = self.shapes.get(&i).map(|l| l.len()).unwrap_or(0);
-                    let name = p.file_stem().and_then(|n| n.to_str()).unwrap_or("?");
-                    if ui.selectable_label(i == self.cur, format!("{name}   [{n}]")).clicked() {
-                        go = Some(i);
-                    }
-                }
-                if let Some(i) = go {
-                    self.cur = i;
-                    self.load_current(ctx);
-                }
-            });
-            ui.separator();
-            ui.heading("Classes");
-            let mut relabel = None;
-            for (i, c) in self.classes.clone().iter().enumerate() {
+
+        // filmstrip
+        egui::TopBottomPanel::bottom("strip").exact_height(108.0).frame(egui::Frame::none().fill(PANEL).inner_margin(egui::Margin::symmetric(12.0, 10.0)).stroke(Stroke::new(1.0, BORDER))).show(ctx, |ui| {
+            let mut to_load: Vec<usize> = vec![];
+            egui::ScrollArea::horizontal().id_salt("strip").auto_shrink([false, false]).show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.colored_label(color_for(c), "■");
-                    if ui.selectable_label(i == self.active, c).clicked() {
-                        self.active = i;
-                        if self.selected.is_some() {
-                            relabel = Some(c.clone());
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    for i in 0..n_images {
+                        let (rect, resp) = ui.allocate_exact_size(Vec2::splat(82.0), Sense::click());
+                        if ui.is_rect_visible(rect) {
+                            ui.painter().rect_filled(rect, 6.0, PANEL2);
+                            if let Some(t) = self.thumbs.get(&i) {
+                                ui.painter().image(t.id(), rect.shrink(2.0), Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
+                            } else {
+                                to_load.push(i);
+                            }
+                            let n = self.shapes.get(&i).map(|l| l.len()).unwrap_or(0);
+                            if n > 0 {
+                                let chip = Rect::from_min_size(rect.right_bottom() - Vec2::new(26.0, 20.0), Vec2::new(24.0, 18.0));
+                                ui.painter().rect_filled(chip, 5.0, Color32::from_black_alpha(190));
+                                ui.painter().text(chip.center(), Align2::CENTER_CENTER, n.to_string(), FontId::proportional(11.0), Color32::WHITE);
+                            }
+                            let stroke = if i == self.cur { Stroke::new(2.5, ACCENT) } else if resp.hovered() { Stroke::new(1.5, MUTED) } else { Stroke::new(1.0, BORDER) };
+                            ui.painter().rect_stroke(rect, 6.0, stroke);
+                        }
+                        if i == self.cur && self.scroll_strip {
+                            resp.scroll_to_me(Some(Align::Center));
+                        }
+                        if resp.clicked() {
+                            go_to = Some(i);
                         }
                     }
                 });
+            });
+            self.scroll_strip = false;
+            for i in to_load.into_iter().take(4) {
+                self.load_thumb(ctx, i);
             }
+            if self.thumbs.len() < n_images {
+                ctx.request_repaint();
+            }
+        });
+
+        // tool rail
+        egui::SidePanel::left("rail").exact_width(68.0).resizable(false).frame(egui::Frame::none().fill(PANEL).inner_margin(egui::Margin::symmetric(11.0, 14.0)).stroke(Stroke::new(1.0, BORDER))).show(ctx, |ui| {
+            ui.spacing_mut().item_spacing.y = 6.0;
+            if tool_button(ui, Icon::Select, self.tool == Tool::Select, "Select and edit (V)").clicked() {
+                self.tool = Tool::Select;
+            }
+            if tool_button(ui, Icon::Box, self.tool == Tool::Box, "Draw box (B)").clicked() {
+                self.tool = Tool::Box;
+            }
+            if tool_button(ui, Icon::Pan, self.tool == Tool::Pan, "Pan (H)").clicked() {
+                self.tool = Tool::Pan;
+            }
+            ui.add_space(10.0);
+            ui.separator();
+            ui.add_space(4.0);
+            if tool_button(ui, Icon::ZoomIn, false, "Zoom in (+)").clicked() {
+                zoom_btn = 1;
+            }
+            if tool_button(ui, Icon::ZoomOut, false, "Zoom out (-)").clicked() {
+                zoom_btn = -1;
+            }
+            if tool_button(ui, Icon::Fit, false, "Fit to view (F)").clicked() {
+                do_fit = true;
+            }
+        });
+
+        // right sidebar
+        egui::SidePanel::right("side").exact_width(332.0).resizable(false).frame(egui::Frame::none().fill(PANEL).inner_margin(egui::Margin::same(14.0)).stroke(Stroke::new(1.0, BORDER))).show(ctx, |ui| {
             ui.horizontal(|ui| {
-                ui.add(egui::TextEdit::singleline(&mut self.new_class).desired_width(100.0).hint_text("new class"));
-                if ui.button("+").clicked() && !self.new_class.trim().is_empty() {
-                    let n = self.new_class.trim().to_string();
-                    self.active = self.class_index(&n);
-                    self.new_class.clear();
+                ui.spacing_mut().item_spacing.x = 4.0;
+                for (t, name) in [(Tab::Annotate, "Annotate"), (Tab::Auto, "Auto-label"), (Tab::Agent, "Agent")] {
+                    if ui.selectable_label(self.tab == t, RichText::new(name).strong()).clicked() {
+                        self.tab = t;
+                    }
                 }
             });
-            if let (Some(l), Some(s)) = (relabel, self.selected) {
-                self.push_undo();
-                if let Some(sh) = self.shapes.get_mut(&self.cur).and_then(|v| v.get_mut(s)) {
-                    sh.label = l;
+            ui.separator();
+            match self.tab {
+                Tab::Annotate => {
+                    section(ui, "Classes");
+                    let w = ui.available_width();
+                    let mut pick: Option<usize> = None;
+                    for (i, c) in self.classes.iter().enumerate() {
+                        let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 34.0), Sense::click());
+                        let active = i == self.active;
+                        if active {
+                            ui.painter().rect_filled(rect, 8.0, ACCENT.gamma_multiply(0.28));
+                            ui.painter().rect_stroke(rect, 8.0, Stroke::new(1.0, ACCENT));
+                        } else if resp.hovered() {
+                            ui.painter().rect_filled(rect, 8.0, PANEL2);
+                        }
+                        ui.painter().circle_filled(rect.left_center() + Vec2::new(16.0, 0.0), 6.0, class_color(&self.classes, c));
+                        ui.painter().text(rect.left_center() + Vec2::new(32.0, 0.0), Align2::LEFT_CENTER, c, FontId::proportional(14.0), TEXT);
+                        ui.painter().text(rect.right_center() - Vec2::new(12.0, 0.0), Align2::RIGHT_CENTER, format!("{}  [{}]", counts.get(i).copied().unwrap_or(0), i + 1), FontId::proportional(12.0), MUTED);
+                        if resp.clicked() {
+                            pick = Some(i);
+                        }
+                    }
+                    if self.classes.is_empty() {
+                        ui.label(RichText::new("No classes yet. Auto-label, run the agent, or add one below.").color(MUTED).size(13.0));
+                    }
+                    if let Some(i) = pick {
+                        self.set_active_class(i);
+                    }
+                    ui.horizontal(|ui| {
+                        let r = ui.add(egui::TextEdit::singleline(&mut self.new_class).hint_text("New class").desired_width(ui.available_width() - 76.0).margin(Vec2::new(10.0, 7.0)));
+                        if (ui.button("Add").clicked() || (r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)))) && !self.new_class.trim().is_empty() {
+                            let n = self.new_class.trim().to_string();
+                            self.active = self.class_index(&n);
+                            self.new_class.clear();
+                        }
+                    });
+                    ui.add_space(6.0);
+                    let n_shapes = self.shapes.get(&self.cur).map(|l| l.len()).unwrap_or(0);
+                    section(ui, &format!("Annotations on this image ({n_shapes})"));
+                    let mut select: Option<usize> = None;
+                    let mut remove: Option<usize> = None;
+                    egui::ScrollArea::vertical().id_salt("layers").auto_shrink([false, false]).show(ui, |ui| {
+                        let w = ui.available_width();
+                        if let Some(list) = self.shapes.get(&self.cur) {
+                            for (i, s) in list.iter().enumerate() {
+                                let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 32.0), Sense::click());
+                                let sel = self.selected == Some(i);
+                                if sel {
+                                    ui.painter().rect_filled(rect, 8.0, ACCENT.gamma_multiply(0.28));
+                                } else if resp.hovered() {
+                                    ui.painter().rect_filled(rect, 8.0, PANEL2);
+                                }
+                                if resp.hovered() {
+                                    self.hover_shape = Some(i);
+                                }
+                                let col = class_color(&self.classes, &s.label);
+                                ui.painter().rect_filled(Rect::from_center_size(rect.left_center() + Vec2::new(14.0, 0.0), Vec2::splat(12.0)), 3.0, col);
+                                let text = match s.score {
+                                    Some(sc) => format!("{}   {:.2}", s.label, sc),
+                                    None => s.label.clone(),
+                                };
+                                ui.painter().text(rect.left_center() + Vec2::new(30.0, 0.0), Align2::LEFT_CENTER, text, FontId::proportional(13.0), TEXT);
+                                let del_rect = Rect::from_center_size(rect.right_center() - Vec2::new(18.0, 0.0), Vec2::splat(24.0));
+                                let del = ui.interact(del_rect, ui.id().with(("del", i)), Sense::click());
+                                if del.hovered() {
+                                    ui.painter().rect_filled(del_rect, 6.0, HOVER);
+                                }
+                                ui.painter().text(del_rect.center(), Align2::CENTER_CENTER, "×", FontId::proportional(17.0), MUTED);
+                                if del.clicked() {
+                                    remove = Some(i);
+                                } else if resp.clicked() {
+                                    select = Some(i);
+                                }
+                            }
+                        }
+                    });
+                    if let Some(i) = select {
+                        self.selected = Some(i);
+                    }
+                    if let Some(i) = remove {
+                        self.selected = Some(i);
+                        self.delete_selected();
+                    }
+                }
+                Tab::Auto => {
+                    section(ui, "What to find");
+                    ui.add(egui::TextEdit::singleline(&mut self.prompt).hint_text("e.g. hard hat. head").desired_width(f32::INFINITY).margin(Vec2::new(10.0, 8.0)));
+                    ui.label(RichText::new("Separate several things with a period.").size(12.0).color(MUTED));
+                    section(ui, "Detection threshold");
+                    ui.spacing_mut().slider_width = ui.available_width() - 74.0;
+                    ui.add(egui::Slider::new(&mut self.threshold, 0.05..=0.9).fixed_decimals(2));
+                    section(ui, "Segmenter");
+                    egui::ComboBox::from_id_salt("sam").width(ui.available_width()).selected_text(SAM_SIZES[self.sam]).show_ui(ui, |ui| {
+                        for (i, n) in SAM_SIZES.iter().enumerate() {
+                            ui.selectable_value(&mut self.sam, i, *n);
+                        }
+                    });
+                    section(ui, "Device");
+                    egui::ComboBox::from_id_salt("dev").width(ui.available_width()).selected_text(if self.cuda { "GPU (CUDA)" } else { "CPU" }).show_ui(ui, |ui| {
+                        ui.selectable_value(&mut self.cuda, true, "GPU (CUDA)");
+                        ui.selectable_value(&mut self.cuda, false, "CPU");
+                    });
+                    ui.add_space(12.0);
+                    let busy = self.job.is_some();
+                    let label = if busy { "Labelling...".to_string() } else { format!("Auto-label {n_images} images") };
+                    if ui.add_sized([ui.available_width(), 38.0], egui::Button::new(RichText::new(label).color(Color32::WHITE).strong()).fill(if busy { PANEL2 } else { ACCENT })).clicked() && !busy {
+                        do_auto = true;
+                    }
+                    if busy {
+                        ui.horizontal(|ui| {
+                            ui.add(egui::Spinner::new());
+                            ui.label(RichText::new("Working on the whole folder").color(MUTED));
+                        });
+                    }
+                }
+                Tab::Agent => {
+                    section(ui, "Describe the whole job");
+                    ui.add(egui::TextEdit::multiline(&mut self.sentence).hint_text("e.g. Label every worker's hard hat, and flag anyone who is not wearing one.").desired_width(f32::INFINITY).desired_rows(4).margin(Vec2::new(10.0, 8.0)));
+                    ui.label(RichText::new("The agent plans the classes, labels every image, checks each box with a vision-language model, exports a YOLO dataset and trains a small detector.").size(12.0).color(MUTED));
+                    ui.add_space(8.0);
+                    let busy = self.agent_rx.is_some();
+                    if ui.add_sized([ui.available_width(), 38.0], egui::Button::new(RichText::new(if busy { "Agent running..." } else { "Run agent" }).color(Color32::WHITE).strong()).fill(if busy { PANEL2 } else { ACCENT })).clicked() && !busy {
+                        do_agent = true;
+                    }
+                    if busy {
+                        ui.horizontal(|ui| {
+                            ui.add(egui::Spinner::new());
+                            ui.label(RichText::new("Working").color(MUTED));
+                        });
+                    }
+                    if !self.agent_log.is_empty() {
+                        section(ui, "Progress");
+                        for l in self.agent_log.iter().rev().take(12).rev() {
+                            ui.label(RichText::new(l).monospace().size(12.0).color(MUTED));
+                        }
+                    }
                 }
             }
         });
 
-        egui::CentralPanel::default().show(ctx, |ui| {
+        // canvas
+        egui::CentralPanel::default().frame(egui::Frame::none().fill(BG)).show(ctx, |ui| {
             let (rect, resp) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
-            let Some(tex) = self.tex.clone() else { return };
-            let fit = (rect.width() / self.img_size.x).min(rect.height() / self.img_size.y);
+            let Some(tex) = self.tex.clone() else {
+                ui.painter().text(rect.center() - Vec2::new(0.0, 12.0), Align2::CENTER_CENTER, "Open a folder of images to start", FontId::proportional(20.0), TEXT);
+                ui.painter().text(rect.center() + Vec2::new(0.0, 16.0), Align2::CENTER_CENTER, "Type a path in the header and press Open", FontId::proportional(14.0), MUTED);
+                return;
+            };
             if resp.hovered() {
-                let sc = ui.input(|i| i.raw_scroll_delta.y);
+                let sc = ui.input(|i| i.smooth_scroll_delta.y);
                 if sc != 0.0 {
-                    self.zoom = (self.zoom * (1.0 + sc * 0.002)).clamp(0.5, 20.0);
-                }
-            }
-            let scale = fit * self.zoom;
-            let origin = rect.center() - self.img_size * scale * 0.5 + self.pan;
-            let to_screen = |p: Pos2| origin + p.to_vec2() * scale;
-            let to_img = |p: Pos2| ((p - origin) / scale).to_pos2();
-            if resp.dragged_by(egui::PointerButton::Middle) || (resp.dragged_by(egui::PointerButton::Secondary)) {
-                self.pan += resp.drag_delta();
-            }
-            let painter = ui.painter_at(rect);
-            painter.image(tex.id(), Rect::from_min_size(to_screen(Pos2::ZERO), self.img_size * scale), Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
-
-            let bounds = Rect::from_min_size(Pos2::ZERO, self.img_size);
-            if self.tool == Tool::Box && resp.dragged_by(egui::PointerButton::Primary) {
-                if self.drag_start.is_none() {
-                    self.drag_start = resp.interact_pointer_pos().map(to_img);
-                }
-            }
-            if self.tool == Tool::Box && resp.drag_stopped() {
-                if let (Some(a), Some(b)) = (self.drag_start.take(), resp.interact_pointer_pos().map(to_img)) {
-                    let r = Rect::from_two_pos(a, b).intersect(bounds);
-                    if r.width() >= 3.0 && r.height() >= 3.0 && !self.classes.is_empty() {
-                        self.push_undo();
-                        let label = self.classes[self.active.min(self.classes.len() - 1)].clone();
-                        self.shapes.entry(self.cur).or_default().push(Shape { label, pts: vec![r.min, r.max], poly: false, score: None });
-                        self.selected = self.shapes.get(&self.cur).map(|l| l.len() - 1);
-                    } else if self.classes.is_empty() {
-                        self.status = "Add a class first (side panel, +).".into();
+                    if let Some(p) = resp.hover_pos() {
+                        self.zoom_about((sc * 0.0016).exp(), rect, p);
                     }
                 }
             }
-            if self.tool == Tool::Select && resp.clicked_by(egui::PointerButton::Primary) {
-                if let Some(p) = resp.interact_pointer_pos().map(to_img) {
-                    self.selected = self.shapes.get(&self.cur).and_then(|l| l.iter().enumerate().rev().filter(|(_, s)| s.bbox().contains(p)).min_by(|a, b| (a.1.bbox().area()).partial_cmp(&b.1.bbox().area()).unwrap()).map(|(i, _)| i));
+            let fit = ((rect.width() - 48.0) / self.img_size.x).min((rect.height() - 48.0) / self.img_size.y);
+            let scale = fit * self.zoom;
+            let origin = rect.center() - self.img_size * scale * 0.5 + self.pan;
+            let to_screen = |p: Pos2| origin + p.to_vec2() * scale;
+            let img_of = |p: Pos2| ((p - origin) / scale).to_pos2();
+            let bounds = Rect::from_min_size(Pos2::ZERO, self.img_size);
+            let pointer = resp.interact_pointer_pos().or(resp.hover_pos());
+
+            if resp.dragged_by(PointerButton::Middle) || resp.dragged_by(PointerButton::Secondary) {
+                self.pan += resp.drag_delta();
+            }
+            if resp.drag_started_by(PointerButton::Primary) {
+                if let Some(sp) = resp.interact_pointer_pos() {
+                    let p = img_of(sp);
+                    match self.tool {
+                        Tool::Box => self.drag = Drag::Draw(p),
+                        Tool::Pan => self.drag = Drag::Pan,
+                        Tool::Select => {
+                            let mut mode = Drag::None;
+                            if let Some(si) = self.selected {
+                                if let Some(sh) = self.shapes.get(&self.cur).and_then(|l| l.get(si)) {
+                                    if !sh.poly {
+                                        let b = sh.bbox();
+                                        let cs = [b.left_top(), b.right_top(), b.right_bottom(), b.left_bottom()];
+                                        for (k, c) in cs.iter().enumerate() {
+                                            if (to_screen(*c) - sp).length() < 11.0 {
+                                                mode = Drag::Resize(cs[(k + 2) % 4]);
+                                                break;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            if matches!(mode, Drag::None) {
+                                if let Some(hit) = self.hit_test(p) {
+                                    self.selected = Some(hit);
+                                    mode = Drag::Move(p);
+                                }
+                            }
+                            if matches!(mode, Drag::None) {
+                                self.selected = None;
+                                mode = Drag::Pan;
+                            } else {
+                                self.push_undo();
+                            }
+                            self.drag = mode;
+                        }
+                    }
                 }
             }
+            if resp.dragged_by(PointerButton::Primary) {
+                match self.drag {
+                    Drag::Pan => self.pan += resp.drag_delta(),
+                    Drag::Move(last) => {
+                        if let (Some(sp), Some(si)) = (pointer, self.selected) {
+                            let p = img_of(sp);
+                            let d = p - last;
+                            let cur = self.cur;
+                            if let Some(sh) = self.shapes.get_mut(&cur).and_then(|l| l.get_mut(si)) {
+                                let b = sh.bbox();
+                                let dx = d.x.clamp(bounds.left() - b.left(), bounds.right() - b.right());
+                                let dy = d.y.clamp(bounds.top() - b.top(), bounds.bottom() - b.bottom());
+                                for pt in sh.pts.iter_mut() {
+                                    *pt += Vec2::new(dx, dy);
+                                }
+                                self.drag = Drag::Move(last + Vec2::new(dx, dy));
+                            }
+                        }
+                    }
+                    Drag::Resize(anchor) => {
+                        if let (Some(sp), Some(si)) = (pointer, self.selected) {
+                            let p = img_of(sp);
+                            let p = Pos2::new(p.x.clamp(0.0, self.img_size.x), p.y.clamp(0.0, self.img_size.y));
+                            let cur = self.cur;
+                            if let Some(sh) = self.shapes.get_mut(&cur).and_then(|l| l.get_mut(si)) {
+                                sh.pts = rect_pts(Rect::from_two_pos(anchor, p));
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if resp.drag_stopped() {
+                if let Drag::Draw(a) = self.drag {
+                    if let Some(sp) = pointer {
+                        let r = Rect::from_two_pos(a, img_of(sp)).intersect(bounds);
+                        if r.width() >= 3.0 && r.height() >= 3.0 {
+                            if self.classes.is_empty() {
+                                self.classes.push("object".to_string());
+                                self.active = 0;
+                            }
+                            self.push_undo();
+                            let label = self.classes[self.active.min(self.classes.len() - 1)].clone();
+                            let list = self.shapes.entry(self.cur).or_default();
+                            list.push(Shape { label, pts: rect_pts(r), poly: false, score: None });
+                            self.selected = Some(list.len() - 1);
+                        }
+                    }
+                }
+                self.drag = Drag::None;
+            }
+            if resp.clicked_by(PointerButton::Primary) && self.tool == Tool::Select {
+                if let Some(sp) = resp.interact_pointer_pos() {
+                    self.selected = self.hit_test(img_of(sp));
+                }
+            }
+
+            // cursor
+            if resp.hovered() {
+                let icon = match (self.tool, self.drag) {
+                    (Tool::Box, _) => CursorIcon::Crosshair,
+                    (Tool::Pan, Drag::Pan) | (_, Drag::Pan) => CursorIcon::Grabbing,
+                    (Tool::Pan, _) => CursorIcon::Grab,
+                    (_, Drag::Move(_)) => CursorIcon::Move,
+                    (_, Drag::Resize(_)) => CursorIcon::ResizeNwSe,
+                    _ => CursorIcon::Default,
+                };
+                ctx.set_cursor_icon(icon);
+            }
+
+            let painter = ui.painter_at(rect);
+            let img_rect = Rect::from_min_size(to_screen(Pos2::ZERO), self.img_size * scale);
+            painter.rect_filled(img_rect.expand(1.0), 2.0, Color32::from_black_alpha(120));
+            painter.image(tex.id(), img_rect, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
+
             if let Some(list) = self.shapes.get(&self.cur) {
                 for (i, s) in list.iter().enumerate() {
-                    let col = color_for(&s.label);
+                    let col = class_color(&self.classes, &s.label);
                     let sel = self.selected == Some(i);
-                    let stroke = Stroke::new(if sel { 3.0 } else { 1.8 }, col);
+                    let hov = self.hover_shape == Some(i);
+                    let stroke = Stroke::new(if sel || hov { 3.0 } else { 2.0 }, col);
+                    let b = Rect::from_min_max(to_screen(s.bbox().min), to_screen(s.bbox().max));
                     if s.poly {
                         let pts: Vec<Pos2> = s.pts.iter().map(|p| to_screen(*p)).collect();
                         painter.add(egui::Shape::closed_line(pts, stroke));
                     } else {
-                        let r = Rect::from_min_max(to_screen(s.bbox().min), to_screen(s.bbox().max));
-                        painter.rect_stroke(r, 0.0, stroke);
-                        if sel {
-                            painter.rect_filled(r, 0.0, col.gamma_multiply(0.15));
-                        }
+                        painter.rect_filled(b, 2.0, col.gamma_multiply(if sel { 0.22 } else if hov { 0.16 } else { 0.07 }));
+                        painter.rect_stroke(b, 2.0, stroke);
                     }
-                    let tl = to_screen(s.bbox().min);
                     let text = match s.score {
-                        Some(sc) => format!("{} {:.2}", s.label, sc),
+                        Some(sc) => format!("{}  {:.2}", s.label, sc),
                         None => s.label.clone(),
                     };
-                    let galley = painter.layout_no_wrap(text, egui::FontId::proportional(12.0), Color32::WHITE);
-                    let bg = Rect::from_min_size(tl - Vec2::new(0.0, galley.size().y + 2.0), galley.size() + Vec2::new(6.0, 2.0));
-                    painter.rect_filled(bg, 2.0, col);
-                    painter.galley(bg.min + Vec2::new(3.0, 1.0), galley, Color32::WHITE);
+                    let galley = painter.layout_no_wrap(text, FontId::proportional(12.0), Color32::from_rgb(12, 12, 16));
+                    let chip = Rect::from_min_size(b.left_top() - Vec2::new(0.0, galley.size().y + 6.0), galley.size() + Vec2::new(10.0, 4.0));
+                    painter.rect_filled(chip, 4.0, col);
+                    painter.galley(chip.min + Vec2::new(5.0, 2.0), galley, Color32::BLACK);
+                    if sel && !s.poly {
+                        for c in [b.left_top(), b.right_top(), b.right_bottom(), b.left_bottom()] {
+                            painter.rect_filled(Rect::from_center_size(c, Vec2::splat(9.0)), 2.0, Color32::WHITE);
+                            painter.rect_stroke(Rect::from_center_size(c, Vec2::splat(9.0)), 2.0, Stroke::new(1.5, col));
+                        }
+                    }
                 }
             }
-            if let (Some(a), Some(b)) = (self.drag_start, resp.interact_pointer_pos()) {
-                painter.rect_stroke(Rect::from_two_pos(to_screen(a), b), 0.0, Stroke::new(1.5, Color32::WHITE));
+            if self.tool == Tool::Box && resp.hovered() {
+                if let Some(p) = resp.hover_pos().or(pointer) {
+                    let g = Stroke::new(1.0, Color32::from_white_alpha(90));
+                    painter.line_segment([Pos2::new(img_rect.left(), p.y), Pos2::new(img_rect.right(), p.y)], g);
+                    painter.line_segment([Pos2::new(p.x, img_rect.top()), Pos2::new(p.x, img_rect.bottom())], g);
+                }
             }
+            if let (Drag::Draw(a), Some(p)) = (self.drag, pointer) {
+                let col = self.classes.get(self.active).map(|c| class_color(&self.classes, c)).unwrap_or(ACCENT);
+                let r = Rect::from_two_pos(to_screen(a), p);
+                painter.rect_filled(r, 2.0, col.gamma_multiply(0.18));
+                painter.rect_stroke(r, 2.0, Stroke::new(2.0, col));
+            }
+            // zoom readout
+            let z = format!("{:.0}%", self.zoom * 100.0);
+            let zr = Rect::from_min_size(rect.right_bottom() - Vec2::new(70.0, 36.0), Vec2::new(58.0, 24.0));
+            painter.rect_filled(zr, 12.0, Color32::from_black_alpha(150));
+            painter.text(zr.center(), Align2::CENTER_CENTER, z, FontId::proportional(12.0), TEXT);
         });
+
+        // deferred actions
+        if do_open {
+            self.open_folder(ctx);
+        }
+        if let Some(i) = go_to {
+            self.goto(ctx, i);
+        }
+        if do_save {
+            self.save();
+        }
+        if do_auto {
+            self.run_autolabel(ctx);
+        }
+        if do_agent {
+            self.run_agent(ctx);
+        }
+        if do_fit {
+            self.fit();
+        }
+        let zk = if zoom_btn != 0 { zoom_btn } else { zoom_key };
+        if zk != 0 {
+            let c = ctx.screen_rect();
+            let canvas = Rect::from_min_max(Pos2::new(68.0, 54.0), Pos2::new(c.right() - 332.0, c.bottom() - 108.0));
+            self.zoom_about(if zk > 0 { 1.25 } else { 0.8 }, canvas, canvas.center());
+        }
         if self.job.is_some() || self.agent_rx.is_some() {
-            ctx.request_repaint_after(std::time::Duration::from_millis(200));
+            ctx.request_repaint_after(std::time::Duration::from_millis(120));
         }
     }
 }
 
 fn main() -> eframe::Result {
-    let opts = eframe::NativeOptions { viewport: egui::ViewportBuilder::default().with_inner_size([1280.0, 800.0]).with_title("Label Studio").with_decorations(false), renderer: if std::env::var("LABELGUI_RENDERER").as_deref() == Ok("wgpu") { eframe::Renderer::Wgpu } else { eframe::Renderer::Glow }, ..Default::default() };
+    let mut vp = egui::ViewportBuilder::default().with_inner_size([1360.0, 860.0]).with_min_inner_size([960.0, 600.0]).with_title("Label Studio");
+    if std::env::var("LABELGUI_FRAMELESS").is_ok() {
+        vp = vp.with_decorations(false).with_inner_size([1280.0, 800.0]);
+    }
+    let opts = eframe::NativeOptions { viewport: vp, renderer: if std::env::var("LABELGUI_RENDERER").as_deref() == Ok("wgpu") { eframe::Renderer::Wgpu } else { eframe::Renderer::Glow }, ..Default::default() };
     eframe::run_native("Label Studio", opts, Box::new(|cc| {
-        cc.egui_ctx.set_visuals(egui::Visuals::dark());
+        apply_theme(&cc.egui_ctx);
         Ok(Box::new(App::new()))
     }))
 }
