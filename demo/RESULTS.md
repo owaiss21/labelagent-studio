@@ -92,13 +92,15 @@ Same sentence and the same 200 raw images. What changed from the first run above
 | train YOLO11n, 60 epochs | 82.6 |
 | total, one command | about 276 |
 
-Kept: hard_hat 814, no_hard_hat 407 (of 3,046 candidates each). Label quality of the 200 images against the human boxes at IoU 0.5: helmet precision 0.45 / recall 0.44, head precision 0.39 / recall 0.60.
+After review, same-class duplicates are dropped: a box is removed when it overlaps a better-scoring box of the same class by IoU above 0.3, or lies mostly (above 60%) inside it.
+
+Kept: hard_hat 499, no_hard_hat 352 (of 3,046 candidates each). Label quality of the 200 images against the human boxes at IoU 0.5: helmet precision 0.61 / recall 0.36, head precision 0.42 / recall 0.55.
 
 AP of the trained detector on the 500 held-out images (hard_hat vs helmet, no_hard_hat vs head):
 
 | | helmet | head | mAP |
 |---|---|---|---|
-| IoU 0.5 | 0.478 | 0.623 | 0.550 |
-| IoU 0.3 | 0.521 | 0.643 | 0.582 |
+| IoU 0.5 | 0.548 | 0.587 | 0.567 |
+| IoU 0.3 | 0.616 | 0.615 | 0.615 |
 
-The human-label ceiling is helmet 0.858 / head 0.811, so there is a gap left. Known contributors: the dataset's helmet boxes are drawn differently from the detector's (see above), the dataset contains many augmented, smeared or upside-down crops with boxes on them, and the VLM still accepts a few whole-person crops.
+The human-label ceiling is helmet 0.858 / head 0.811, so there is a gap left. Known contributors: the dataset's helmet boxes are drawn differently from the detector's (see above), the dataset contains many augmented, smeared or upside-down crops with boxes on them, and the VLM still accepts a few oversized crops.
