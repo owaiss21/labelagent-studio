@@ -11,7 +11,7 @@ Demo: [demo/video/labelstudio-demo.mp4](demo/video/labelstudio-demo.mp4) (93 s: 
 
 Rust build against the reference app: program size about 34 MB vs 445 MB, about 35% less RAM, same CPU latency (same ONNX Runtime and weights). On an RTX 4090 a pipelined folder run labels about 5.5 images per second.
 
-Agent on 200 raw PPE images (hard hats and bare heads), one command, about 4.5 minutes on an RTX 4090 including training. The trained detector scores mAP50 0.57 (0.62 at IoU 0.3) on 500 held-out images against the dataset's human labels. Full tables, protocol and what did not work: [demo/RESULTS.md](demo/RESULTS.md).
+Agent on 200 raw PPE images (hard hats and bare heads), one command, about 4.5 minutes on an RTX 4090 including training. The trained detector scores mAP50 0.57 (0.62 at IoU 0.3) on 500 held-out images against the dataset's human labels. Full tables: [demo/RESULTS.md](demo/RESULTS.md).
 
 ## Run it
 
