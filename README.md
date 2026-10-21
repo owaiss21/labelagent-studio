@@ -1,16 +1,34 @@
 # LabelAgent
 
-Reverse-engineering an open-source auto-labeling tool from its release build, then building an agent that labels a dataset from one sentence.
+A lightweight desktop labelling tool and an agent that does the whole labelling job from one sentence.
 
-1. **Reverse-engineer** - map the auto-label pipeline (model loading, text prompt -> boxes -> masks, thresholds, YOLO/COCO export) as a black box, then check the reconstruction against the real app's recorded behavior (only the release binary and what it does are observed).
-2. **Build** - an agent that takes a folder of images and a sentence, runs open-vocabulary detection + segmentation, self-reviews low-confidence labels, exports the dataset, trains a YOLO model, and reports mAP.
+1. **Label Studio** (`rust/`, Rust): browse a folder of images, draw and edit boxes, auto-label from a text phrase (open-vocabulary detection, optional SAM 2 masks), pick the model size and CPU or GPU, save YOLO and JSON. It was rebuilt from observing the behaviour of an existing open-source labeller (X-AnyLabeling 4.1.3) from the outside: see [rea/findings](rea/findings/) for what was measured and how closely the Rust build matches.
+2. **LabelAgent** (`agent/`, Python): give it a folder of raw images and a sentence. It plans the classes, detects, has a vision-language model check every box, exports a YOLO dataset, trains a small detector and writes a report.
 
-See [PLAN.md](PLAN.md) for the roadmap and ground rules.
+Demo: [demo/video/labelstudio-demo.mp4](demo/video/labelstudio-demo.mp4) (86 s: auto-label 200 images, manual tools, then the agent end to end).
 
-## Status
+## Numbers
 
-Part 1 (observation-only reverse engineering + Rust rebuild): the text-to-box detector, SAM2 masks/polygons (Tiny to Large, selectable) and YOLO/COCO export are reproduced in Rust (`rust/`, `labelcli`) and checked against the reference app (see `rea/findings/`). Program size ~34 MB vs 445 MB, ~35% less RAM; CPU latency matches the app, and on an RTX 4090 a pipelined folder run labels about 5.5 images per second.
+Rust build against the reference app: program size about 34 MB vs 445 MB, about 35% less RAM, same CPU latency (same ONNX Runtime and weights). On an RTX 4090 a pipelined folder run labels about 5.5 images per second.
 
-Part 2 (agent, `agent/`): one sentence plus a folder of raw images gives reviewed labels, a YOLO dataset, a quickly trained detector and a report. First run on 200 raw PPE images: 139 s end to end; results and caveats in `demo/RESULTS.md`.
+Agent on 200 raw PPE images (hard hats and bare heads), one command, about 4.5 minutes on an RTX 4090 including training. The trained detector scores mAP50 0.55 (0.58 at IoU 0.3) on 500 held-out images against the dataset's human labels. Full tables, protocol and what did not work: [demo/RESULTS.md](demo/RESULTS.md).
 
-Next: label-quality work (box-style calibration, per-class review), then the GUI with manual tools, OBB, pose, video and OCR.
+## Run it
+
+Needs an NVIDIA GPU for the fast path (CPU works, slower), the ONNX models (downloaded from their original publishers, not bundled) and Python with `torch`, `transformers` and `ultralytics`.
+
+```
+cd rust && cargo build --release          # labelcli (batch) and labelgui (desktop app)
+LABEL_HOME=~/r3a rust/target/release/labelgui /path/to/images
+python agent/labelagent.py "Label every worker's hard hat, and flag anyone who is not wearing one." /path/to/images out_dir
+```
+
+The agent can also be started from the GUI ("Agent" row at the top).
+
+## Roadmap
+
+OBB, pose and keypoints, video, OCR, interactive SAM prompts and more export formats are not built yet. See [PLAN.md](PLAN.md).
+
+## License
+
+Apache-2.0. Model weights are not included and keep their own licences. YOLO training uses the AGPL `ultralytics` package as an optional external trainer.
