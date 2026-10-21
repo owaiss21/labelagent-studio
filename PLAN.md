@@ -14,7 +14,7 @@ Two evidence levels, kept separate in every finding:
 Rules:
 - Every finding states its tier. Tier 1 conclusions are never silently upgraded with Tier 2 knowledge; where Tier 2 confirms or corrects Tier 1, it says so.
 - Hypotheses are committed before they are checked. Commit history is the proof of order.
-- `git tag rea-frozen` marks the end of observation; after it only our own code changes.
+- After observation ends, only our own code changes.
 - Misses and wrong guesses are published.
 - **REA install rule:** only from `github.com/morluto/rea` or the `rea-agents` npm package (fake copies circulate); pinned; installed with `--ignore-scripts`. Also used in Phase 5 on our own Rust binaries.
 
@@ -29,7 +29,7 @@ Rules:
 | 1 | Harness: isolated container, virtual display, input injection, screenshots, tracing | `rea/harness/` |
 | 2 | Boundary observation of the target: GUI behavior, files/network, model I/O, exports | our harness only |
 | 3 | Behavioral spec + reference reconstruction (any quick language) that matches the target on probe sets | boundary evidence only |
-| 4 | Freeze (`rea-frozen`), then score the reconstruction against the recorded behavior | - |
+| 4 | Freeze observation, then score the reconstruction against the recorded behavior | - |
 | 2b | Tier 2 binary analysis of the target with REA, after Tier 1 | REA |
 | 5 | Rust port: small static binary; REA audits the size, behavior and boundaries of our own output | REA |
 | 6+ | Part 2 agent integrated | - |
@@ -53,7 +53,7 @@ Method (boundary only):
 3. Trace filesystem, network and syscalls from outside the process.
 4. Hook the ONNX Runtime boundary (library interposition) for model files, tensor I/O.
 5. Write findings (one per area) with confidence and evidence; build the reconstruction in `rea/reconstruction/`; iterate by side-by-side comparison with the real app.
-6. **Freeze** -> tag `rea-frozen`.
+6. **Freeze** observation.
 
 ### Footprint and profiling (the selling point)
 
@@ -94,7 +94,7 @@ Order of work: `labelcore` text-to-box (parity with oracle) -> SAM2 masks + poly
 
 ### Scoring (after freeze)
 
-Score against the recorded behavior of the real app (the oracle outputs in `rea/evidence/`): box IoU, mask IoU, export byte/semantic diff, per finding. Publish a scorecard table in `rea/SCORECARD.md`. Also record what was easy to observe and what stayed hidden.
+Score against the recorded behavior of the real app (the oracle outputs in `rea/evidence/`): box IoU, mask IoU, export byte/semantic diff, per finding. The scores are in `rea/findings/`. Also record what was easy to observe and what stayed hidden.
 
 ## Part 2 - LabelAgent
 
@@ -135,7 +135,7 @@ demo/           demo images/script (small)
 | M2 | Model loading + I/O + preprocessing findings | questions 1-3 answered with evidence |
 | M3 | Prompt->boxes->masks findings, thresholds | questions 4-6 answered |
 | M4 | Export findings + working reconstruction | question 7, reconstruction matches build on probe set |
-| M5 | Freeze + score vs recorded behavior | tag `rea-frozen`, `SCORECARD.md` |
+| M5 | Freeze + score vs recorded behavior | scores in `rea/findings/` |
 | M6 | Agent core: parse -> label -> export | folder in, YOLO/COCO out |
 | M7 | Self-review loop + flag rules | measurable label-quality gain |
 | M8 | Train + mAP + report | end-to-end one command |
