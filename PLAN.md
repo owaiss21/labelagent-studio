@@ -115,7 +115,7 @@ Design notes:
 - Heavy models run on a 4090 server (24 GB); the 4 GB dev laptop only runs small tests. Keep models behind interfaces so sizes are swappable.
 - Models behind thin interfaces (`Detector`, `Segmenter`, `Reviewer`) so they can be swapped and mocked in tests.
 - Every stage writes to a run directory; pipeline is resumable and stage-inspectable.
-- Honest metrics: report mAP on a held-out split, and where possible against a small hand-checked subset so "labels are good" is measured, not assumed.
+- Report mAP on a held-out split.
 
 ### Layout
 
@@ -158,8 +158,6 @@ The released tool is a lightweight desktop labeller, not only a CLI. Model size 
 | R7 | Pose / keypoints | done for manual labelling with the 17-point person skeleton; automatic pose and custom skeletons not yet |
 | R8 | Video | not started: frame stepping, propagation of labels between frames |
 | R9 | OCR | not started: text-region boxes plus transcription |
-
-Label quality goal for the agent: every class near the human-label ceiling on held-out data. Work items: box-style calibration from a few corrected boxes, re-prompting with a revised phrase, per-class error sheets (`demo/diagnose.py`).
 
 Decided: GUI toolkit egui, license Apache-2.0.
 
