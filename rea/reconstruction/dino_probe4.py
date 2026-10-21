@@ -15,7 +15,7 @@ def text_inputs(prompt, v):
         if i == 0 or i == n - 1: am[i, i] = True
         else: am[prev+1:i+1, prev+1:i+1] = True; pos[prev+1:i+1] = np.arange(i - prev)
         prev = i
-    att = np.ones(n, bool); tt = np.zeros(n, np.int64)
+    att = np.ones(n, bool)
     if v.get("pos") == "arange": pos = np.arange(n, dtype=np.int64)
     if v.get("mask") == "all": am = np.ones((n, n), bool)
     if v.get("mask") == "eye": am = np.eye(n, dtype=bool)

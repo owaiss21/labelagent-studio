@@ -1,6 +1,6 @@
 """Sweep preprocessing candidates for the text->box ONNX model; score against boxes the real app saved.
 Only inputs: the model file the app downloaded, the probe image, the app's saved JSON (oracle)."""
-import json, sys, itertools
+import json, sys
 import numpy as np, onnxruntime as ort
 from PIL import Image
 from tokenizers import Tokenizer
@@ -44,7 +44,7 @@ def prep(size, mean, std, keep_aspect):
     return a.transpose(2, 0, 1)[None].astype(np.float32)
 
 def run(size, mean, std, keep):
-    ids, am, tt, pos, tm = text_inputs(PROMPT.lower().strip().rstrip(".") + " .".replace(" ", "") if False else PROMPT.lower().strip() + ("" if PROMPT.endswith(".") else "."))
+    ids, am, tt, pos, tm = text_inputs(PROMPT.lower().strip() + ("" if PROMPT.endswith(".") else "."))
     out = sess.run(None, {"img": prep(size, mean, std, keep), "input_ids": ids, "attention_mask": am,
                           "token_type_ids": tt, "position_ids": pos, "text_token_mask": tm})
     logits, boxes = out[0][0], out[1][0]

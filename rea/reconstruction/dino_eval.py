@@ -8,7 +8,7 @@ M = np.array([123.675, 116.28, 103.53], np.float32); S = np.array([58.395, 57.12
 def detect(path, prompt, thr=0.30):
     cap = prompt.lower().strip(); cap = cap if cap.endswith(".") else cap + "."
     enc = tok.encode(cap); ids = np.array(enc.ids, np.int64); n = len(ids)
-    am = np.zeros((n, n), bool); pos = np.zeros(n, np.int64); prev = 0; phrase = np.full(n, -1); ph = 0; prev_sp = 0
+    am = np.zeros((n, n), bool); pos = np.zeros(n, np.int64); prev = 0; phrase = np.full(n, -1); ph = 0
     for i in np.where(np.isin(ids, list(SPECIAL)))[0]:
         if i == 0 or i == n - 1: am[i, i] = True
         else: am[prev+1:i+1, prev+1:i+1] = True; pos[prev+1:i+1] = np.arange(i - prev); phrase[prev+1:i] = ph; ph += 1

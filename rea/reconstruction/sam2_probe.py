@@ -1,6 +1,6 @@
 """Recover the box->mask->polygon behavior from the app's saved output (image 139). The app's own rectangles are used as prompts,
 so detector noise is excluded. Candidates are swept; the oracle (app polygons rasterized) decides."""
-import json, sys, itertools
+import json, sys
 import numpy as np, onnxruntime as ort, cv2
 ENC, DEC, IMG, ORC = sys.argv[1:5]
 d = json.load(open(ORC)); H0, W0 = d["imageHeight"], d["imageWidth"]

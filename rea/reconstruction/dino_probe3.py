@@ -32,7 +32,6 @@ def make(fit, interp, padmode):
     s = min(TW / W, TH / H); nw, nh = round(W * s), round(H * s)
     a = cv2.resize(rgb, (nw, nh), interpolation=INTERP[interp]).astype(np.float32) / 255
     a = (a - MEAN) / STD
-    pv = 0.0 if padmode == "zero_after" else None
     canvas = np.zeros((TH, TW, 3), np.float32) if padmode == "zero_after" else np.tile(((0 - MEAN) / STD).astype(np.float32), (TH, TW, 1))
     ox, oy = (0, 0) if fit == "pad_tl" else ((TW - nw) // 2, (TH - nh) // 2)
     canvas[oy:oy+nh, ox:ox+nw] = a

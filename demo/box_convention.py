@@ -1,4 +1,4 @@
-import json, sys, statistics as st
+import json, statistics as st
 from pathlib import Path
 S={Path(s["filepath"]).stem:s for s in json.load(open("hardhat/samples.json"))["samples"]}
 def iou(a,b):

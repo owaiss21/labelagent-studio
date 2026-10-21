@@ -1,5 +1,5 @@
 """Sweep normalization constants and token-sequence variants; metric = score error vs the app on matched boxes (image 139)."""
-import json, sys, itertools
+import json, sys
 import numpy as np, onnxruntime as ort, cv2
 from tokenizers import Tokenizer
 MODEL, TOKJ, IMG, PROMPT, ORC = sys.argv[1:6]
