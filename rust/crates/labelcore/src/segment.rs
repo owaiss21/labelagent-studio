@@ -49,6 +49,20 @@ impl Segmenter {
 
     /// Same as `segment`, with the encoder input already built by `prepare`.
     pub fn segment_prepared(&mut self, t: Vec<f32>, w: usize, h: usize, boxes: &[[f32; 4]]) -> Result<Vec<Segment>> {
+        let e = self.encode_prepared(t, w, h)?;
+        let mut out = Vec::with_capacity(boxes.len());
+        for b in boxes {
+            out.push(self.decode(&e, &Prompt { boxx: Some(*b), points: Vec::new() })?);
+        }
+        Ok(out)
+    }
+
+    /// Run the image encoder once; the result can be decoded with many prompts.
+    pub fn encode(&mut self, img: &Rgb8) -> Result<Embeds> {
+        self.encode_prepared(Self::prepare(img), img.w, img.h)
+    }
+
+    pub fn encode_prepared(&mut self, t: Vec<f32>, w: usize, h: usize) -> Result<Embeds> {
         let eo = self.enc.run(ort::inputs!["image" => Tensor::from_array(([1usize, 3, SIZE, SIZE], t))?])?;
         let grab = |name: &str| -> Result<(Vec<usize>, Vec<f32>)> {
             let (s, d) = eo[name].try_extract_tensor::<f32>()?;
@@ -57,35 +71,67 @@ impl Segmenter {
         let (s0, f0) = grab("high_res_feats_0")?;
         let (s1, f1) = grab("high_res_feats_1")?;
         let (se, emb) = grab("image_embed")?;
-        let (fw, fh) = (w as f32, h as f32);
-        let mut out = Vec::with_capacity(boxes.len());
-        for b in boxes {
-            let pc = vec![b[0] * SIZE as f32 / fw, b[1] * SIZE as f32 / fh, b[2] * SIZE as f32 / fw, b[3] * SIZE as f32 / fh];
-            let o = self.dec.run(ort::inputs![
-                "image_embed" => Tensor::from_array((se.clone(), emb.clone()))?,
-                "high_res_feats_0" => Tensor::from_array((s0.clone(), f0.clone()))?,
-                "high_res_feats_1" => Tensor::from_array((s1.clone(), f1.clone()))?,
-                "point_coords" => Tensor::from_array(([1usize, 2, 2], pc))?,
-                "point_labels" => Tensor::from_array(([1usize, 2], vec![2f32, 3f32]))?,
-                "mask_input" => Tensor::from_array(([1usize, 1, 256, 256], vec![0f32; 256 * 256]))?,
-                "has_mask_input" => Tensor::from_array(([1usize], vec![0f32]))?
-            ])?;
-            let (_, masks) = o["masks"].try_extract_tensor::<f32>()?;
-            let (_, ious) = o["iou_predictions"].try_extract_tensor::<f32>()?;
-            let mut k = 0;
-            for i in 1..3 {
-                if ious[i] > ious[k] {
-                    k = i;
-                }
-            }
-            let low = &masks[k * 256 * 256..(k + 1) * 256 * 256];
-            let mask = upsample_threshold(low, 256, 256, w, h);
-            let mask_pixels = mask.iter().filter(|&&v| v != 0).count();
-            let polygon = largest_polygon(&mask, w, h);
-            out.push(Segment { polygon, pred_iou: ious[k], mask_pixels });
-        }
-        Ok(out)
+        Ok(Embeds { s0, f0, s1, f1, se, emb, w, h })
     }
+
+    /// Decode one prompt (a box, clicks, or both) against an encoded image.
+    pub fn decode(&mut self, e: &Embeds, p: &Prompt) -> Result<Segment> {
+        let (fw, fh, k) = (e.w as f32, e.h as f32, SIZE as f32);
+        let mut coords: Vec<f32> = Vec::new();
+        let mut labels: Vec<f32> = Vec::new();
+        if let Some(b) = p.boxx {
+            coords.extend([b[0] * k / fw, b[1] * k / fh, b[2] * k / fw, b[3] * k / fh]);
+            labels.extend([2f32, 3f32]);
+        }
+        for (pt, positive) in &p.points {
+            coords.extend([pt[0] * k / fw, pt[1] * k / fh]);
+            labels.push(if *positive { 1.0 } else { 0.0 });
+        }
+        let n = labels.len();
+        if n == 0 {
+            anyhow::bail!("empty prompt");
+        }
+        let o = self.dec.run(ort::inputs![
+            "image_embed" => Tensor::from_array((e.se.clone(), e.emb.clone()))?,
+            "high_res_feats_0" => Tensor::from_array((e.s0.clone(), e.f0.clone()))?,
+            "high_res_feats_1" => Tensor::from_array((e.s1.clone(), e.f1.clone()))?,
+            "point_coords" => Tensor::from_array(([1usize, n, 2], coords))?,
+            "point_labels" => Tensor::from_array(([1usize, n], labels))?,
+            "mask_input" => Tensor::from_array(([1usize, 1, 256, 256], vec![0f32; 256 * 256]))?,
+            "has_mask_input" => Tensor::from_array(([1usize], vec![0f32]))?
+        ])?;
+        let (_, masks) = o["masks"].try_extract_tensor::<f32>()?;
+        let (_, ious) = o["iou_predictions"].try_extract_tensor::<f32>()?;
+        let mut best = 0;
+        for i in 1..3 {
+            if ious[i] > ious[best] {
+                best = i;
+            }
+        }
+        let low = &masks[best * 256 * 256..(best + 1) * 256 * 256];
+        let mask = upsample_threshold(low, 256, 256, e.w, e.h);
+        let mask_pixels = mask.iter().filter(|&&v| v != 0).count();
+        let polygon = largest_polygon(&mask, e.w, e.h);
+        Ok(Segment { polygon, pred_iou: ious[best], mask_pixels })
+    }
+}
+
+/// Encoder output for one image (reusable for many prompts).
+pub struct Embeds {
+    s0: Vec<usize>,
+    f0: Vec<f32>,
+    s1: Vec<usize>,
+    f1: Vec<f32>,
+    se: Vec<usize>,
+    emb: Vec<f32>,
+    pub w: usize,
+    pub h: usize,
+}
+
+/// A decoder prompt in original-image pixels: an optional box and any number of clicks (true = inside, false = outside).
+pub struct Prompt {
+    pub boxx: Option<[f32; 4]>,
+    pub points: Vec<([f32; 2], bool)>,
 }
 
 /// Bilinear upsample of float logits (half-pixel centers, edge clamp) then `> 0`.
