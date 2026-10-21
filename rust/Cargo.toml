@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/labelcore", "crates/labelcli"]
+members = ["crates/labelcore", "crates/labelcli", "crates/labelgui"]
 
 [workspace.package]
 version = "0.1.0"
