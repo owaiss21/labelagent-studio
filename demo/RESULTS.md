@@ -76,3 +76,29 @@ AP of the trained detector on 500 held-out images against the human labels (hard
 | IoU 0.3 | 0.606 | 0.203 | 0.404 |
 
 For reference the human-label ceiling is helmet 0.858 / head 0.811, so the head class is the weak point (box convention and tiny crowd heads, see above).
+
+## Agent run, current version (detect low, then check every box)
+
+Same sentence and the same 200 raw images. What changed from the first run above:
+- the detector runs at a low threshold (0.05) so that few objects are missed, and a non-maximum suppression pass removes duplicate boxes;
+- the vision-language model checks each remaining box twice: is it one tight, complete instance of the detected object, and does it carry the item asked about;
+- boxes are kept when the object check is at least 0.2 and the class check at least 0.7.
+
+| step | seconds |
+|---|---|
+| plan | 8.0 |
+| detect (200 images, 6,092 boxes after NMS) | 28.9 |
+| VLM review (object check + class check) | 156.7 |
+| train YOLO11n, 60 epochs | 82.6 |
+| total, one command | about 276 |
+
+Kept: hard_hat 814, no_hard_hat 407 (of 3,046 candidates each). Label quality of the 200 images against the human boxes at IoU 0.5: helmet precision 0.45 / recall 0.44, head precision 0.39 / recall 0.60.
+
+AP of the trained detector on the 500 held-out images (hard_hat vs helmet, no_hard_hat vs head):
+
+| | helmet | head | mAP |
+|---|---|---|---|
+| IoU 0.5 | 0.478 | 0.623 | 0.550 |
+| IoU 0.3 | 0.521 | 0.643 | 0.582 |
+
+The human-label ceiling is helmet 0.858 / head 0.811, so there is a gap left. Known contributors: the dataset's helmet boxes are drawn differently from the detector's (see above), the dataset contains many augmented, smeared or upside-down crops with boxes on them, and the VLM still accepts a few whole-person crops.
