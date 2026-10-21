@@ -576,28 +576,53 @@ impl App {
 
     fn save(&mut self) {
         let out = PathBuf::from(self.folder_text.trim()).join("labels_saved");
-        let (ydir, jdir) = (out.join("yolo"), out.join("annotations"));
-        if std::fs::create_dir_all(&ydir).is_err() || std::fs::create_dir_all(&jdir).is_err() {
+        let (ydir, jdir, sdir) = (out.join("yolo"), out.join("annotations"), out.join("yolo_seg"));
+        if std::fs::create_dir_all(&ydir).is_err() || std::fs::create_dir_all(&jdir).is_err() || std::fs::create_dir_all(&sdir).is_err() {
             self.status = "Cannot create output folder".into();
             return;
         }
         let mut n = 0;
+        let mut coco_images = vec![];
+        let mut coco_anns = vec![];
         for (i, img) in self.images.iter().enumerate() {
             let stem = img.file_stem().and_then(|s| s.to_str()).unwrap_or("x");
             let Some(list) = self.shapes.get(&i) else { continue };
             let (w, h) = image::image_dimensions(img).map(|(w, h)| (w as f32, h as f32)).unwrap_or((1.0, 1.0));
             let mut y = String::new();
+            let mut ys = String::new();
             let mut shapes = vec![];
+            coco_images.push(serde_json::json!({"id": i + 1, "file_name": img.file_name().and_then(|n| n.to_str()), "width": w, "height": h}));
             for s in list {
                 let b = s.bbox();
                 let ci = self.classes.iter().position(|c| *c == s.label).unwrap_or(0);
                 y += &format!("{} {:.6} {:.6} {:.6} {:.6}\n", ci, (b.center().x / w), (b.center().y / h), b.width() / w, b.height() / h);
+                // segmentation: the polygon, or the four corners of a box
+                let ring: Vec<Pos2> = if s.poly { s.pts.clone() } else { rect_pts(b) };
+                ys += &format!("{ci}");
+                for p in &ring {
+                    ys += &format!(" {:.6} {:.6}", (p.x / w).clamp(0.0, 1.0), (p.y / h).clamp(0.0, 1.0));
+                }
+                ys += "\n";
+                let area = if s.poly {
+                    (0..ring.len()).map(|k| ring[k].x * ring[(k + 1) % ring.len()].y - ring[(k + 1) % ring.len()].x * ring[k].y).sum::<f32>().abs() / 2.0
+                } else {
+                    b.width() * b.height()
+                };
+                coco_anns.push(serde_json::json!({
+                    "id": coco_anns.len() + 1, "image_id": i + 1, "category_id": ci + 1, "iscrowd": 0,
+                    "bbox": [b.min.x, b.min.y, b.width(), b.height()], "area": area,
+                    "segmentation": [ring.iter().flat_map(|p| [p.x, p.y]).collect::<Vec<f32>>()]
+                }));
                 shapes.push(serde_json::json!({"label": s.label, "score": s.score, "points": s.pts.iter().map(|p| [p.x, p.y]).collect::<Vec<_>>(), "shape_type": if s.poly {"polygon"} else {"rectangle"}}));
                 n += 1;
             }
             let _ = std::fs::write(ydir.join(format!("{stem}.txt")), y);
+            let _ = std::fs::write(sdir.join(format!("{stem}.txt")), ys);
             let _ = std::fs::write(jdir.join(format!("{stem}.json")), serde_json::to_string_pretty(&serde_json::json!({"imagePath": img.file_name().and_then(|n| n.to_str()), "imageWidth": w, "imageHeight": h, "shapes": shapes})).unwrap_or_default());
         }
+        let categories: Vec<_> = self.classes.iter().enumerate().map(|(i, c)| serde_json::json!({"id": i + 1, "name": c})).collect();
+        let coco = serde_json::json!({"images": coco_images, "annotations": coco_anns, "categories": categories});
+        let _ = std::fs::write(out.join("coco.json"), serde_json::to_string_pretty(&coco).unwrap_or_default());
         let _ = std::fs::write(out.join("classes.txt"), self.classes.join("\n") + "\n");
         self.status = format!("Saved {n} labels to {}", out.display());
     }
