@@ -14,7 +14,7 @@ sleep 2
 docker exec -d -e DISPLAY=:98 xd openbox
 sleep 1
 export LABEL_HOME=$R
-LIBGL_ALWAYS_SOFTWARE=1 "$R/rust/target/release/labelgui" "$IMAGES" >/tmp/labelgui.log 2>&1 &
+LABELGUI_FRAMELESS=1 LIBGL_ALWAYS_SOFTWARE=1 "$R/rust/target/release/labelgui" "$IMAGES" >/tmp/labelgui.log 2>&1 &
 GUI=$!
 sleep 4
 ffmpeg -y -loglevel error -f x11grab -framerate 20 -video_size 1280x800 -i :98 -c:v libx264 -preset veryfast -crf 20 -pix_fmt yuv420p "$OUT" &
