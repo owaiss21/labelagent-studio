@@ -1,8 +1,10 @@
 """LabelAgent: one sentence + a folder of raw images -> reviewed labels -> YOLO dataset -> trained model -> report.
 
 usage: labelagent.py "<sentence>" <images_dir> <out_dir>
-Environment (all optional, defaults suit the analysis server):
+Environment (all optional):
   LABEL_HOME      directory with the built `labelcli`, models and runtime pieces (default ~/r3a)
+  LABEL_YOLO_MODEL  detector to train, any ultralytics weights name (default yolo11n.pt)
+  LABEL_EPOCHS      training epochs (default 60)
 """
 import json, os, re, shutil, subprocess, sys, time
 from pathlib import Path
@@ -57,7 +59,10 @@ Request: """ + sentence
     del model
     torch.cuda.empty_cache()
     m = re.search(r"\{.*\}", reply, re.S)
-    return json.loads(m.group(0))["classes"], reply
+    try:
+        return json.loads(m.group(0))["classes"], reply
+    except (AttributeError, KeyError, ValueError):
+        sys.exit("The planner did not return usable JSON. Rephrase the request. Raw reply:\n" + reply)
 
 
 t0 = time.time()
@@ -208,7 +213,10 @@ step("export dataset " + ", ".join(f"{c['name']} {k}/{t}" for c, k, t in zip(cla
 # 5. Train a small YOLO on the reviewed labels ------------------------------------------------------------
 t0 = time.time()
 yolo = Path(sys.executable).parent / "yolo"
-r = subprocess.run([str(yolo), "detect", "train", f"data={ds / 'dataset.yaml'}", "model=yolo11n.pt", "imgsz=416", "epochs=60",
+if not yolo.exists():
+    yolo = shutil.which("yolo") or sys.exit("ultralytics is needed for training: pip install ultralytics")
+r = subprocess.run([str(yolo), "detect", "train", f"data={ds / 'dataset.yaml'}", f"model={os.environ.get('LABEL_YOLO_MODEL', 'yolo11n.pt')}",
+                    "imgsz=416", f"epochs={os.environ.get('LABEL_EPOCHS', '60')}",
                     "batch=32", "device=0", f"project={(out / 'runs').resolve()}", "name=train", "exist_ok=True", "plots=False", "verbose=False"],
                    env=env2, capture_output=True, text=True)
 if r.returncode:
