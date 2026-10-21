@@ -20,7 +20,7 @@ SEGS=(
 FILTER=""; CONCAT=""; i=0
 for s in "${SEGS[@]}"; do
   set -- $s; n=$1; st=$2; en=$3; sp=$4; shift 4; cap="$*"
-  FILTER+="[0:v]trim=start=$st:end=$en,setpts=(PTS-STARTPTS)/$sp,drawbox=x=0:y=ih-52:w=iw:h=52:color=black@0.65:t=fill,drawtext=fontfile=$FONT:text='$cap':fontcolor=white:fontsize=26:x=(w-text_w)/2:y=h-38[v$i];"
+  FILTER+="[0:v]trim=start=$st:end=$en,setpts=(PTS-STARTPTS)/$sp,drawbox=x=0:y=ih-162:w=iw:h=46:color=black@0.62:t=fill,drawtext=fontfile=$FONT:text='$cap':fontcolor=white:fontsize=26:x=(w-text_w)/2:y=h-150[v$i];"
   CONCAT+="[v$i]"; i=$((i+1))
 done
 FILTER+="${CONCAT}concat=n=$i:v=1:a=0[out]"
