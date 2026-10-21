@@ -130,11 +130,33 @@ r = subprocess.run([sys.executable, str(HERE / "review.py"), str(images), str(ca
                     str(out / "questions.json"), str(out / "review.json"), str(VLM_DIR)], env=env2, capture_output=True, text=True)
 if r.returncode:
     sys.exit(r.stderr[-2000:])
+# objectness gate: is the crop one tight, complete instance of the detector phrase?
+obj_cands = out / "cands_obj"
+shutil.rmtree(obj_cands, ignore_errors=True)
+obj_cands.mkdir()
+for f in cands.glob("*.txt"):
+    seen, lines = set(), []
+    for line in f.read_text().splitlines():
+        if line.strip():
+            c, rest = line.split(" ", 1)
+            key = (uniq.index(phrases[int(c)]), rest)
+            if key not in seen:
+                seen.add(key)
+                lines.append(f"{key[0]} {rest}")
+    (obj_cands / f.name).write_text(chr(10).join(lines) + (chr(10) if lines else ""))
+(out / "classes_obj.txt").write_text(chr(10).join(uniq) + chr(10))
+(out / "questions_obj.json").write_text(json.dumps({ph: f"Is this a tight crop of exactly one {ph}, with the whole {ph} visible?" for ph in uniq}))
+r = subprocess.run([sys.executable, str(HERE / "review.py"), str(images), str(obj_cands), str(out / "classes_obj.txt"),
+                    str(out / "questions_obj.json"), str(out / "review_obj.json"), str(VLM_DIR)], env=env2, capture_output=True, text=True)
+if r.returncode:
+    sys.exit(r.stderr[-2000:])
 step("review", t0)
 
 # 4. Keep confirmed boxes and write the YOLO dataset ------------------------------------------------------
-THRESH = 0.5
-review = json.loads((out / "review.json").read_text())
+THRESH = float(os.environ.get("LABEL_CLASS_THRESHOLD", "0.7"))
+OBJ_MIN = float(os.environ.get("LABEL_OBJECT_THRESHOLD", "0.2"))
+review =json.loads((out / "review.json").read_text())
+review_obj = json.loads((out / "review_obj.json").read_text())
 ds = out / "dataset"
 shutil.rmtree(ds, ignore_errors=True)
 (ds / "images").mkdir(parents=True)
@@ -150,11 +172,13 @@ for img in sorted(images.iterdir()):
     lines = []
     boxes = review.get(img.stem, [])
     pos = {(round(xc, 5), round(yc, 5), round(w, 5), round(h, 5)): p for c, xc, yc, w, h, p in boxes if c in positive}
+    objp = {(c, round(xc, 5), round(yc, 5), round(w, 5), round(h, 5)): p for c, xc, yc, w, h, p in review_obj.get(img.stem, [])}
     for c, xc, yc, w, h, p in boxes:
         if classes[c].get("complement_of") in names_idx:
             p = 1 - pos.get((round(xc, 5), round(yc, 5), round(w, 5), round(h, 5)), 1.0)
+        p_obj = objp.get((uniq.index(phrases[c]), round(xc, 5), round(yc, 5), round(w, 5), round(h, 5)), 1.0)
         total[c] += 1
-        if p >= THRESH:
+        if p >= THRESH and p_obj >= OBJ_MIN:
             kept[c] += 1
             lines.append(f"{c} {xc:.6f} {yc:.6f} {w:.6f} {h:.6f}")
     (ds / "labels" / (img.stem + ".txt")).write_text("\n".join(lines) + ("\n" if lines else ""))
