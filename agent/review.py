@@ -6,7 +6,7 @@ usage: review.py <images_dir> <yolo_dir> <classes.txt> <questions.json> <out_jso
 Writes out_json: {"<image stem>": [[class_id, xc, yc, w, h, p_yes], ...]} for every input box.
 The caller decides which boxes to keep (threshold on p_yes).
 """
-import json, sys
+import json, os, sys
 from pathlib import Path
 
 import torch
@@ -14,7 +14,7 @@ from PIL import Image
 from transformers import AutoProcessor, Qwen2_5_VLForConditionalGeneration
 
 images_dir, yolo_dir, classes_file, questions_file, out_file = map(Path, sys.argv[1:6])
-model_dir = sys.argv[6] if len(sys.argv) > 6 else "/home/ai/r3a/work/qwen25vl7b"
+model_dir = sys.argv[6] if len(sys.argv) > 6 else os.environ.get("LABEL_VLM_DIR", "qwen25vl7b")
 classes = [c.strip() for c in classes_file.read_text().splitlines() if c.strip()]
 questions = json.loads(questions_file.read_text())
 BATCH, MARGIN, MIN_SIDE = 16, 0.25, 112
