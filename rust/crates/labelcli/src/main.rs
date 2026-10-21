@@ -2,8 +2,9 @@ use anyhow::{bail, Result};
 use labelcore::detect::{runtime, Detector};
 use labelcore::export::{self, ImageAnn, Shape};
 use labelcore::preprocess;
-use labelcore::segment::Segmenter;
+use labelcore::segment::{Embeds, Prompt, Segmenter};
 use serde_json::json;
+use std::io::{BufRead, Write};
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -11,6 +12,7 @@ const USAGE: &str = "usage:
   labelcli detect <det.onnx> <tokenizer.json> <image> <prompt> [threshold]
   labelcli ground <det.onnx> <tokenizer.json> <sam_enc.onnx> <sam_dec.onnx> <image> <prompt> [threshold]
   labelcli label-folder <det.onnx> <tokenizer.json> <sam_enc.onnx|-> <sam_dec.onnx|-> <images_dir> <prompt> <classes.txt|-> <out_dir> [threshold]
+  labelcli sam-serve <sam_enc.onnx> <sam_dec.onnx>   (JSON lines on stdin/stdout: encode an image, then decode box or click prompts)
   labelcli export-app <annotations_dir> <classes.txt> <out_dir>   (re-export app-format annotation JSONs to YOLO HBB + COCO)
   labelcli dump-pre <image> <out_prefix>";
 
@@ -54,6 +56,50 @@ fn main() -> Result<()> {
                 .collect();
             eprintln!("load={:?} detect={:?} segment={:?}", t_load, t_det, t_seg);
             println!("{}", serde_json::to_string(&items)?);
+        }
+        Some("sam-serve") if a.len() >= 4 => {
+            // line-oriented JSON over stdin/stdout, used by the desktop app for click and box prompts
+            let env = runtime()?;
+            let mut seg = Segmenter::new(&env, &PathBuf::from(&a[2]), &PathBuf::from(&a[3]))?;
+            let mut emb: Option<Embeds> = None;
+            println!("{}", json!({"ready": true}));
+            std::io::stdout().flush()?;
+            for line in std::io::stdin().lock().lines() {
+                let v: serde_json::Value = match serde_json::from_str(&line?) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        println!("{}", json!({"error": e.to_string()}));
+                        continue;
+                    }
+                };
+                let reply = match v["cmd"].as_str() {
+                    Some("encode") => match preprocess::decode(&PathBuf::from(v["image"].as_str().unwrap_or(""))).and_then(|img| seg.encode(&img)) {
+                        Ok(e) => {
+                            emb = Some(e);
+                            json!({"encoded": true})
+                        }
+                        Err(e) => json!({"error": e.to_string()}),
+                    },
+                    Some("decode") => {
+                        let boxx = v["box"].as_array().filter(|b| b.len() == 4).map(|b| [0, 1, 2, 3].map(|i| b[i].as_f64().unwrap_or(0.0) as f32));
+                        let points: Vec<([f32; 2], bool)> = v["points"]
+                            .as_array()
+                            .map(|ps| ps.iter().filter_map(|p| Some(([p[0].as_f64()? as f32, p[1].as_f64()? as f32], p[2].as_i64()? == 1))).collect())
+                            .unwrap_or_default();
+                        match &emb {
+                            Some(e) => match seg.decode(e, &Prompt { boxx, points }) {
+                                Ok(s) => json!({"polygon": s.polygon, "iou": s.pred_iou}),
+                                Err(e) => json!({"error": e.to_string()}),
+                            },
+                            None => json!({"error": "no image encoded"}),
+                        }
+                    }
+                    Some("quit") => break,
+                    _ => json!({"error": "unknown command"}),
+                };
+                println!("{reply}");
+                std::io::stdout().flush()?;
+            }
         }
         Some("label-folder") if a.len() >= 10 => {
             let thr: f32 = a.get(10).map(|s| s.parse()).transpose()?.unwrap_or(0.30);
