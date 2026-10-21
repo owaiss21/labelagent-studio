@@ -2225,3 +2225,67 @@ fn main() -> eframe::Result {
         }),
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn square() -> Vec<Pos2> {
+        vec![Pos2::new(0.0, 0.0), Pos2::new(10.0, 0.0), Pos2::new(10.0, 10.0), Pos2::new(0.0, 10.0)]
+    }
+
+    fn area(p: &[Pos2]) -> f32 {
+        let n = p.len();
+        (0..n).map(|i| p[i].x * p[(i + 1) % n].y - p[(i + 1) % n].x * p[i].y).sum::<f32>().abs() / 2.0
+    }
+
+    #[test]
+    fn point_in_polygon_inside_and_outside() {
+        assert!(point_in_polygon(Pos2::new(5.0, 5.0), &square()));
+        assert!(!point_in_polygon(Pos2::new(15.0, 5.0), &square()));
+        assert!(!point_in_polygon(Pos2::new(5.0, 5.0), &[]));
+    }
+
+    #[test]
+    fn point_in_concave_polygon() {
+        let l = vec![Pos2::new(0.0, 0.0), Pos2::new(10.0, 0.0), Pos2::new(10.0, 4.0), Pos2::new(4.0, 4.0), Pos2::new(4.0, 10.0), Pos2::new(0.0, 10.0)];
+        assert!(point_in_polygon(Pos2::new(2.0, 8.0), &l));
+        assert!(!point_in_polygon(Pos2::new(8.0, 8.0), &l));
+    }
+
+    #[test]
+    fn hull_drops_interior_points() {
+        let mut pts = square();
+        pts.push(Pos2::new(5.0, 5.0));
+        assert_eq!(convex_hull(&pts).len(), 4);
+    }
+
+    #[test]
+    fn min_area_rect_fits_a_rotated_rectangle() {
+        let c = Pos2::new(50.0, 50.0);
+        let base = [Pos2::new(40.0, 49.0), Pos2::new(60.0, 49.0), Pos2::new(60.0, 51.0), Pos2::new(40.0, 51.0)];
+        let pts: Vec<Pos2> = base.iter().map(|p| rotate_about(*p, c, 0.5)).collect();
+        let r = min_area_rect(&pts);
+        assert_eq!(r.len(), 4);
+        assert!((area(&r) - 40.0).abs() < 0.5, "area {}", area(&r));
+    }
+
+    #[test]
+    fn rotate_about_a_quarter_turn() {
+        let p = rotate_about(Pos2::new(1.0, 0.0), Pos2::new(0.0, 0.0), std::f32::consts::FRAC_PI_2);
+        assert!(p.x.abs() < 1e-6 && (p.y - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn centroid_of_a_square_is_its_centre() {
+        let c = centroid(&square());
+        assert!((c.x - 5.0).abs() < 1e-6 && (c.y - 5.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn rotation_handle_points_away_from_the_box() {
+        let (m, out) = obb_top(&rect_pts(Rect::from_min_max(Pos2::new(0.0, 10.0), Pos2::new(10.0, 20.0))));
+        assert_eq!(m, Pos2::new(5.0, 10.0));
+        assert!(out.y < 0.0 && out.x.abs() < 1e-6);
+    }
+}

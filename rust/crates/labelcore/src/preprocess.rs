@@ -96,3 +96,32 @@ pub fn prepare_detector_input(img: &Rgb8) -> Vec<f32> {
     let r = resize_linear_u8(img, DET_W, DET_H);
     normalize_chw(&r, DET_W, DET_H)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resize_keeps_a_flat_image_flat() {
+        let src = Rgb8 { w: 7, h: 5, data: vec![100; 7 * 5 * 3] };
+        let out = resize_linear_u8(&src, 13, 9);
+        assert_eq!(out.len(), 13 * 9 * 3);
+        assert!(out.iter().all(|&v| (99..=101).contains(&v)));
+    }
+
+    #[test]
+    fn normalize_uses_per_channel_mean_and_std() {
+        let rgb = [124u8, 116, 104];
+        let t = normalize_chw(&rgb, 1, 1);
+        assert_eq!(t.len(), 3);
+        assert!((t[0] - (124.0 - MEAN[0]) / STD[0]).abs() < 1e-6);
+        assert!((t[1] - (116.0 - MEAN[1]) / STD[1]).abs() < 1e-6);
+        assert!((t[2] - (104.0 - MEAN[2]) / STD[2]).abs() < 1e-6);
+    }
+
+    #[test]
+    fn detector_input_has_the_fixed_shape() {
+        let src = Rgb8 { w: 64, h: 48, data: vec![0; 64 * 48 * 3] };
+        assert_eq!(prepare_detector_input(&src).len(), 3 * DET_W * DET_H);
+    }
+}

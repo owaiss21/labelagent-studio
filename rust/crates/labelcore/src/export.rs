@@ -125,3 +125,55 @@ pub fn coco_detection(images: &[ImageAnn], classes: &[String], tool: &str, versi
     });
     pretty(&v, 4)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ann(name: &str, w: usize, h: usize, shapes: Vec<Shape>) -> ImageAnn {
+        ImageAnn { file_name: name.into(), width: w, height: h, shapes }
+    }
+
+    fn shape(label: &str, bbox: [f32; 4], polygon: Option<Vec<[i32; 2]>>) -> Shape {
+        Shape { label: label.into(), score: 0.9, bbox, polygon }
+    }
+
+    fn classes() -> Vec<String> {
+        vec!["a".to_string(), "b".to_string()]
+    }
+
+    #[test]
+    fn yolo_hbb_normalises_and_skips_unknown_labels() {
+        let a = ann("x.png", 100, 50, vec![shape("a", [10.0, 5.0, 30.0, 25.0], None), shape("zzz", [0.0, 0.0, 5.0, 5.0], None)]);
+        assert_eq!(yolo_hbb(&a, &classes()), "0 0.200000 0.300000 0.200000 0.400000\n");
+    }
+
+    #[test]
+    fn yolo_hbb_clamps_to_the_image() {
+        let a = ann("x.png", 100, 50, vec![shape("b", [-10.0, 0.0, 200.0, 50.0], None)]);
+        assert_eq!(yolo_hbb(&a, &classes()), "1 0.500000 0.500000 1.000000 1.000000\n");
+    }
+
+    #[test]
+    fn yolo_seg_needs_three_points() {
+        let tri = vec![[0, 0], [100, 0], [100, 50]];
+        let a = ann("x.png", 100, 50, vec![shape("a", [0.0; 4], Some(tri)), shape("a", [0.0; 4], Some(vec![[0, 0], [1, 1]])), shape("a", [0.0; 4], None)]);
+        assert_eq!(yolo_seg(&a, &classes()), "0 0.000000 0.000000 1.000000 0.000000 1.000000 1.000000\n");
+    }
+
+    #[test]
+    fn coco_sorts_images_and_numbers_ids() {
+        let images =
+            vec![ann("b.png", 10, 10, vec![shape("b", [1.0, 2.0, 5.0, 8.0], None)]), ann("a.png", 20, 20, vec![shape("a", [0.0, 0.0, 4.0, 4.0], None)])];
+        let v: Value = serde_json::from_str(&coco_detection(&images, &classes(), "tool", "1.0", "2026-01-02")).unwrap();
+        assert_eq!(v["categories"][0]["id"], 1);
+        assert_eq!(v["categories"][1]["name"], "b");
+        assert_eq!(v["images"][0]["file_name"], "a.png");
+        assert_eq!(v["images"][0]["id"], 0);
+        assert_eq!(v["annotations"][0]["image_id"], 0);
+        assert_eq!(v["annotations"][0]["category_id"], 1);
+        assert_eq!(v["annotations"][1]["category_id"], 2);
+        assert_eq!(v["annotations"][1]["bbox"], json!([1.0, 2.0, 4.0, 6.0]));
+        assert_eq!(v["info"]["year"], 2026);
+    }
+}

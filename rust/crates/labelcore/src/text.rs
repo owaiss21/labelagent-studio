@@ -49,3 +49,22 @@ pub fn encode(tok: &Tokenizer, prompt: &str) -> Result<TextInputs> {
     }
     Ok(TextInputs { ids, position_ids: pos, mask, phrases, phrase_of_token })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn caption_is_lowercase_with_a_trailing_dot() {
+        let (caption, phrases) = normalize_prompt("Hard Hat. Head");
+        assert_eq!(caption, "hard hat. head.");
+        assert_eq!(phrases, vec!["hard hat", "head"]);
+    }
+
+    #[test]
+    fn existing_dot_is_kept_once() {
+        let (caption, phrases) = normalize_prompt("  Cat.  ");
+        assert_eq!(caption, "cat.");
+        assert_eq!(phrases, vec!["cat"]);
+    }
+}

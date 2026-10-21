@@ -312,3 +312,44 @@ fn simplify_closed(c: &[(i32, i32)], eps: f64) -> Vec<[i32; 2]> {
     half_a.clear();
     out.iter().map(|p| [p.0, p.1]).collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn upsample_follows_the_sign_of_the_logits() {
+        let out = upsample_threshold(&[1.0, 1.0, -1.0, -1.0], 2, 2, 4, 4);
+        let rows: Vec<&[u8]> = out.chunks(4).collect();
+        assert_eq!(rows[0], [1, 1, 1, 1]);
+        assert_eq!(rows[1], [1, 1, 1, 1]);
+        assert_eq!(rows[2], [0, 0, 0, 0]);
+        assert_eq!(rows[3], [0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn polygon_traces_the_largest_blob_only() {
+        let (w, h) = (24, 24);
+        let mut mask = vec![0u8; w * h];
+        for y in 8..18 {
+            for x in 8..18 {
+                mask[y * w + x] = 1;
+            }
+        }
+        for y in 0..2 {
+            for x in 0..2 {
+                mask[y * w + x] = 1;
+            }
+        }
+        let poly = largest_polygon(&mask, w, h);
+        assert!(poly.len() >= 4);
+        assert!(poly.iter().all(|p| (7..=18).contains(&p[0]) && (7..=18).contains(&p[1])));
+        let (x0, x1) = (poly.iter().map(|p| p[0]).min().unwrap(), poly.iter().map(|p| p[0]).max().unwrap());
+        assert!(x0 <= 9 && x1 >= 16);
+    }
+
+    #[test]
+    fn empty_mask_gives_no_polygon() {
+        assert!(largest_polygon(&[0u8; 16], 4, 4).is_empty());
+    }
+}
