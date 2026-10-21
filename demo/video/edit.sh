@@ -5,15 +5,15 @@ set -e
 IN=$1; OUT=$2; M="$IN.marks"
 FONT=$(fc-match -f '%{file}' 'DejaVu Sans:bold' 2>/dev/null || echo /usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf)
 t() { awk -v k="$1" '$1==k {print $2}' "$M"; }
-INTRO=$(t intro); AS=$(t auto_start); AE=$(t auto_end); MS=$(t manual_start); ME=$(t manual_end); GS=$(t agent_start); GE=$(t agent_end); END=$(t end)
+INTRO=$(t intro); AS=$(t auto_start); AE=$(t auto_end); ME=$(t manual_end); RE=$(t review_end); GS=$(t agent_start); GE=$(t agent_end); END=$(t end)
 
 # name start end speed caption
 SEGS=(
 "a $INTRO $AS 1 Label Studio - a lightweight labeller rebuilt in Rust"
 "b $AS $AE 6 Auto-label 200 images from one phrase (GPU, sped up)"
-"c $AE $MS 1 Review the results"
-"d $MS $ME 1 Manual tools - add a class, draw, delete, undo, save"
-"e $ME $GS 1 Now the agent - describe the whole job in one sentence"
+"d $AE $ME 1 Click an object to segment it with SAM 2, then add keypoints and save"
+"c $ME $RE 1 Review the results"
+"e $RE $GS 1 Now the agent - describe the whole job in one sentence"
 "f $GS $GE 14 The agent plans, labels, self-reviews, exports and trains (sped up)"
 "g $GE $END 1 Reviewed labels, ready for training"
 )
