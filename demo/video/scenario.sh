@@ -32,7 +32,7 @@ type_text "Label every worker's hard hat, and flag anyone who is not wearing one
 wait_s 1.5
 mark agent_start
 click 753 10
-wait_s 200
+wait_s 300
 mark agent_end
 key d; wait_s 2.5; key d; wait_s 2.5; key d; wait_s 3
 mark end
