@@ -163,7 +163,6 @@ Decided: GUI toolkit egui, license Apache-2.0.
 
 ## Decisions
 
-- Repo stays private until the post is ready.
-- Compute: shared GPU server (RTX 4090, 24 GB, ~230 GB free disk, docker available, Python 3.10). Used for local VLM/LLM, Grounding DINO, SAM 2 and YOLO training. No paid API. Dev laptop (4 GB GPU) is for editing and small tests only. Server access details are not stored in the repo.
+- Compute: a GPU server (RTX 4090, 24 GB) with docker. Used for local VLM/LLM, Grounding DINO, SAM 2 and YOLO training. No paid API. Dev laptop (4 GB GPU) is for editing and small tests only. Server access details are not stored in the repo.
 - Demo dataset: public hard-hat/PPE images, raw images only (labels ignored). Exact source and license to be recorded in `demo/README.md`.
 - Commits: every small change is its own commit.
