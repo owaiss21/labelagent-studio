@@ -11,7 +11,7 @@ INTRO=$(t intro); AS=$(t auto_start); AE=$(t auto_end); ME=$(t manual_end); RE=$
 SEGS=(
 "a $INTRO $AS 1 Label Studio - a lightweight labeller rebuilt in Rust"
 "b $AS $AE 6 Auto-label 200 images from one phrase (GPU, sped up)"
-"d $AE $ME 1 Click an object to segment it with SAM 2, then add keypoints and save"
+"d $AE $ME 1 Smart select with SAM 2, keypoints, rotated boxes and polygons"
 "c $ME $RE 1 Review the results"
 "e $RE $GS 1 Now the agent - describe the whole job in one sentence"
 "f $GS $GE 14 The agent plans, labels, self-reviews, exports and trains (sped up)"

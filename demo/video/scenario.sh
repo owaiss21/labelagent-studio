@@ -53,6 +53,27 @@ wait_s 1.5
 click 33 90
 click 735 340
 wait_s 1.5
+# rotated box: draw, then turn it with the round handle
+click 33 190
+wait_s 0.8
+drag 260 560 380 620
+wait_s 1
+key v
+drag 320 534 385 548
+wait_s 1.5
+# polygon: click the corners, close with Enter, then drag a vertex
+click 33 240
+wait_s 0.8
+click 640 570
+click 720 560
+click 780 590
+click 740 630
+click 650 625
+key Return
+wait_s 1
+key v
+drag 720 560 705 528
+wait_s 2
 click 1237 27
 wait_s 3
 mark manual_end
