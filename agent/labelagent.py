@@ -90,16 +90,35 @@ cands = out / "cands"
 shutil.rmtree(cands, ignore_errors=True)
 cands.mkdir()
 n_cand = 0
-for f in (det_dir / "yolo").glob("*.txt"):
+NMS_IOU = float(os.environ.get("LABEL_NMS_IOU", "0.5"))
+
+
+def box_iou(a, b):
+    iw = max(0.0, min(a[2], b[2]) - max(a[0], b[0])); ih = max(0.0, min(a[3], b[3]) - max(a[1], b[1])); i = iw * ih
+    u = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - i
+    return i / u if u > 0 else 0.0
+
+
+for f in (det_dir / "annotations").glob("*.json"):
+    ann = json.loads(f.read_text())
+    W, H = ann["imageWidth"], ann["imageHeight"]
+    found = []
+    for sh in ann["shapes"]:
+        xs = [p[0] for p in sh["points"]]; ys = [p[1] for p in sh["points"]]
+        found.append((sh["label"].lower().strip(" ."), sh["score"] or 0.0, [min(xs), min(ys), max(xs), max(ys)]))
+    found.sort(key=lambda t: -t[1])
+    kept_boxes = []
+    for ph, sc, b in found:
+        if all(not (ph == k[0] and box_iou(b, k[2]) > NMS_IOU) for k in kept_boxes):
+            kept_boxes.append((ph, sc, b))
     lines = []
-    for line in f.read_text().splitlines():
-        if line.strip():
-            u, rest = line.split(" ", 1)
-            for ci, ph in enumerate(phrases):
-                if uniq.index(ph) == int(u):
-                    lines.append(f"{ci} {rest}")
-                    n_cand += 1
-    (cands / f.name).write_text("\n".join(lines) + ("\n" if lines else ""))
+    for ph, sc, b in kept_boxes:
+        xc, yc, bw, bh = (b[0] + b[2]) / 2 / W, (b[1] + b[3]) / 2 / H, (b[2] - b[0]) / W, (b[3] - b[1]) / H
+        for ci, cph in enumerate(phrases):
+            if cph == ph:
+                lines.append(f"{ci} {xc:.6f} {yc:.6f} {bw:.6f} {bh:.6f}")
+                n_cand += 1
+    (cands / (f.stem + ".txt")).write_text(chr(10).join(lines) + (chr(10) if lines else ""))
 (out / "classes.txt").write_text("\n".join(c["name"] for c in classes) + "\n")
 step(f"detect ({summary['images']} images, {n_cand} candidate boxes)", t0)
 
