@@ -69,6 +69,7 @@ fn primary(ui: &mut egui::Ui, text: &str, enabled: bool) -> egui::Response {
 enum Icon {
     Select,
     Box,
+    Obb,
     Polygon,
     Smart,
     Pan,
@@ -100,6 +101,13 @@ fn tool_button(ui: &mut egui::Ui, icon: Icon, selected: bool, tip: &str) -> egui
             let pts = vec![at(-9.0, -3.0), at(-2.0, -10.0), at(9.0, -5.0), at(7.0, 8.0), at(-6.0, 9.0)];
             p.add(egui::Shape::closed_line(pts.clone(), st));
             for q in pts {
+                p.circle_filled(q, 2.4, col);
+            }
+        }
+        Icon::Obb => {
+            let corners: Vec<Pos2> = [(-11.0, -2.0), (-2.0, -9.0), (11.0, 3.0), (2.0, 10.0)].iter().map(|(x, y)| at(*x, *y)).collect();
+            p.add(egui::Shape::closed_line(corners.clone(), st));
+            for q in corners {
                 p.circle_filled(q, 2.4, col);
             }
         }
@@ -171,7 +179,10 @@ impl Drop for Sam {
 struct Shape {
     label: String,
     pts: Vec<Pos2>,
+    /// true for polygons and rotated boxes (shapes with more than a plain axis-aligned box)
     poly: bool,
+    /// a rotated box: four corners in order top-left, top-right, bottom-right, bottom-left of its own frame
+    obb: bool,
     score: Option<f32>,
 }
 
@@ -258,6 +269,93 @@ fn fill_polygon(painter: &egui::Painter, screen_pts: &[Pos2], color: Color32) {
     painter.add(egui::Shape::mesh(mesh));
 }
 
+fn convex_hull(points: &[Pos2]) -> Vec<Pos2> {
+    let mut p: Vec<Pos2> = points.to_vec();
+    p.sort_by(|a, b| a.x.partial_cmp(&b.x).unwrap().then(a.y.partial_cmp(&b.y).unwrap()));
+    p.dedup_by(|a, b| a.x == b.x && a.y == b.y);
+    if p.len() < 3 {
+        return p;
+    }
+    let cross = |o: Pos2, a: Pos2, b: Pos2| (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+    let mut h: Vec<Pos2> = Vec::new();
+    for &q in &p {
+        while h.len() >= 2 && cross(h[h.len() - 2], h[h.len() - 1], q) <= 0.0 {
+            h.pop();
+        }
+        h.push(q);
+    }
+    let t = h.len() + 1;
+    for &q in p.iter().rev().skip(1) {
+        while h.len() >= t && cross(h[h.len() - 2], h[h.len() - 1], q) <= 0.0 {
+            h.pop();
+        }
+        h.push(q);
+    }
+    h.pop();
+    h
+}
+
+/// Smallest rotated rectangle around a set of points, corners as top-left, top-right, bottom-right, bottom-left of its frame
+/// (the frame's x axis points right, its y axis down).
+fn min_area_rect(points: &[Pos2]) -> Vec<Pos2> {
+    let hull = convex_hull(points);
+    let mut bb = Rect::NOTHING;
+    for q in points {
+        bb.extend_with(*q);
+    }
+    if hull.len() < 3 {
+        return rect_pts(bb);
+    }
+    let mut best: Option<(f32, Vec<Pos2>)> = None;
+    for i in 0..hull.len() {
+        let (a, b) = (hull[i], hull[(i + 1) % hull.len()]);
+        let e = b - a;
+        let len = e.length();
+        if len < 1e-6 {
+            continue;
+        }
+        let mut u = e / len;
+        if u.x < 0.0 || (u.x == 0.0 && u.y < 0.0) {
+            u = -u;
+        }
+        let v = Vec2::new(-u.y, u.x);
+        let (mut umin, mut umax, mut vmin, mut vmax) = (f32::MAX, f32::MIN, f32::MAX, f32::MIN);
+        for q in &hull {
+            let d = *q - a;
+            let (pu, pv) = (d.x * u.x + d.y * u.y, d.x * v.x + d.y * v.y);
+            umin = umin.min(pu);
+            umax = umax.max(pu);
+            vmin = vmin.min(pv);
+            vmax = vmax.max(pv);
+        }
+        let area = (umax - umin) * (vmax - vmin);
+        if best.as_ref().map(|b| area < b.0).unwrap_or(true) {
+            let corner = |pu: f32, pv: f32| a + u * pu + v * pv;
+            best = Some((area, vec![corner(umin, vmin), corner(umax, vmin), corner(umax, vmax), corner(umin, vmax)]));
+        }
+    }
+    best.map(|b| b.1).unwrap_or_else(|| rect_pts(bb))
+}
+
+fn rotate_about(p: Pos2, c: Pos2, ang: f32) -> Pos2 {
+    let (s, co) = ang.sin_cos();
+    let d = p - c;
+    c + Vec2::new(d.x * co - d.y * s, d.x * s + d.y * co)
+}
+
+fn centroid(pts: &[Pos2]) -> Pos2 {
+    let n = pts.len().max(1) as f32;
+    Pos2::new(pts.iter().map(|p| p.x).sum::<f32>() / n, pts.iter().map(|p| p.y).sum::<f32>() / n)
+}
+
+/// Midpoint of a rotated box's top edge and the unit vector pointing out of it (where the rotation handle sits).
+fn obb_top(pts: &[Pos2]) -> (Pos2, Vec2) {
+    let m = Pos2::new((pts[0].x + pts[1].x) / 2.0, (pts[0].y + pts[1].y) / 2.0);
+    let v = pts[3] - pts[0];
+    let out = if v.length() > 1e-6 { -v / v.length() } else { Vec2::new(0.0, -1.0) };
+    (m, out)
+}
+
 fn rect_pts(r: Rect) -> Vec<Pos2> {
     vec![r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom()]
 }
@@ -266,6 +364,7 @@ fn rect_pts(r: Rect) -> Vec<Pos2> {
 enum Tool {
     Select,
     Box,
+    Obb,
     Polygon,
     Smart,
     Pan,
@@ -286,6 +385,8 @@ enum Drag {
     Resize(Pos2),
     Draw(Pos2),
     Vertex(usize),
+    Rotate(Pos2, f32),
+    ResizeObb(usize),
 }
 
 const SAM_SIZES: [&str; 5] = ["Off (boxes only)", "tiny", "small", "base_plus", "large"];
@@ -481,7 +582,8 @@ impl App {
                 }
                 let label = s["label"].as_str().unwrap_or("object").to_string();
                 self.class_index(&label);
-                list.push(Shape { label, pts, poly: s["shape_type"] == "polygon", score: s["score"].as_f64().map(|x| x as f32) });
+                let rot = s["shape_type"] == "rotation";
+                list.push(Shape { label, pts, poly: s["shape_type"] == "polygon" || rot, obb: rot, score: s["score"].as_f64().map(|x| x as f32) });
             }
             loaded += list.len();
             self.shapes.insert(i, list);
@@ -610,7 +712,7 @@ impl App {
                 let label = classes.get(v[0] as usize).cloned().unwrap_or_else(|| format!("class{}", v[0]));
                 self.class_index(&label);
                 let (cx, cy, bw, bh) = (v[1] * w, v[2] * h, v[3] * w, v[4] * h);
-                list.push(Shape { label, pts: rect_pts(Rect::from_min_max(Pos2::new(cx - bw / 2.0, cy - bh / 2.0), Pos2::new(cx + bw / 2.0, cy + bh / 2.0))), poly: false, score: None });
+                list.push(Shape { label, pts: rect_pts(Rect::from_min_max(Pos2::new(cx - bw / 2.0, cy - bh / 2.0), Pos2::new(cx + bw / 2.0, cy + bh / 2.0))), poly: false, obb: false, score: None });
             }
             n += list.len();
             self.shapes.insert(i, list);
@@ -623,7 +725,8 @@ impl App {
     fn save(&mut self) {
         let out = PathBuf::from(self.folder_text.trim()).join("labels_saved");
         let (ydir, jdir, sdir) = (out.join("yolo"), out.join("annotations"), out.join("yolo_seg"));
-        if std::fs::create_dir_all(&ydir).is_err() || std::fs::create_dir_all(&jdir).is_err() || std::fs::create_dir_all(&sdir).is_err() {
+        let (odir, tdir) = (out.join("yolo_obb"), out.join("dota"));
+        if [&ydir, &jdir, &sdir, &odir, &tdir].iter().any(|d| std::fs::create_dir_all(d).is_err()) {
             self.status = "Cannot create output folder".into();
             return;
         }
@@ -636,6 +739,8 @@ impl App {
             let (w, h) = image::image_dimensions(img).map(|(w, h)| (w as f32, h as f32)).unwrap_or((1.0, 1.0));
             let mut y = String::new();
             let mut ys = String::new();
+            let mut yo = String::new();
+            let mut dota = String::new();
             let mut shapes = vec![];
             coco_images.push(serde_json::json!({"id": i + 1, "file_name": img.file_name().and_then(|n| n.to_str()), "width": w, "height": h}));
             for s in list {
@@ -659,11 +764,24 @@ impl App {
                     "bbox": [b.min.x, b.min.y, b.width(), b.height()], "area": area,
                     "segmentation": [ring.iter().flat_map(|p| [p.x, p.y]).collect::<Vec<f32>>()]
                 }));
-                shapes.push(serde_json::json!({"label": s.label, "score": s.score, "points": s.pts.iter().map(|p| [p.x, p.y]).collect::<Vec<_>>(), "shape_type": if s.poly {"polygon"} else {"rectangle"}}));
+                shapes.push(serde_json::json!({"label": s.label, "score": s.score, "points": s.pts.iter().map(|p| [p.x, p.y]).collect::<Vec<_>>(), "shape_type": if s.obb {"rotation"} else if s.poly {"polygon"} else {"rectangle"}}));
+                // oriented boxes: four corners of the rotated box, the polygon's smallest rotated rectangle, or the plain box
+                let corners: Vec<Pos2> = if s.obb { s.pts.clone() } else if s.poly { min_area_rect(&s.pts) } else { rect_pts(b) };
+                yo += &format!("{ci}");
+                for p in &corners {
+                    yo += &format!(" {:.6} {:.6}", (p.x / w).clamp(0.0, 1.0), (p.y / h).clamp(0.0, 1.0));
+                }
+                yo += "\n";
+                for p in &corners {
+                    dota += &format!("{:.1} {:.1} ", p.x, p.y);
+                }
+                dota += &format!("{} 0\n", s.label.replace(' ', "_"));
                 n += 1;
             }
             let _ = std::fs::write(ydir.join(format!("{stem}.txt")), y);
             let _ = std::fs::write(sdir.join(format!("{stem}.txt")), ys);
+            let _ = std::fs::write(odir.join(format!("{stem}.txt")), yo);
+            let _ = std::fs::write(tdir.join(format!("{stem}.txt")), dota);
             let _ = std::fs::write(jdir.join(format!("{stem}.json")), serde_json::to_string_pretty(&serde_json::json!({"imagePath": img.file_name().and_then(|n| n.to_str()), "imageWidth": w, "imageHeight": h, "shapes": shapes})).unwrap_or_default());
         }
         let categories: Vec<_> = self.classes.iter().enumerate().map(|(i, c)| serde_json::json!({"id": i + 1, "name": c})).collect();
@@ -781,9 +899,42 @@ impl App {
         self.push_undo();
         let label = self.classes[self.active.min(self.classes.len() - 1)].clone();
         let list = self.shapes.entry(self.cur).or_default();
-        list.push(Shape { label, pts, poly: true, score: None });
+        list.push(Shape { label, pts, poly: true, obb: false, score: None });
         self.selected = Some(list.len() - 1);
         self.clear_smart();
+    }
+
+    /// Keep the current segmentation preview as the smallest rotated rectangle around it.
+    fn accept_smart_obb(&mut self) {
+        let Some(pts) = self.sam_preview.take() else { return };
+        if self.classes.is_empty() {
+            self.classes.push("object".to_string());
+            self.active = 0;
+        }
+        self.push_undo();
+        let label = self.classes[self.active.min(self.classes.len() - 1)].clone();
+        let list = self.shapes.entry(self.cur).or_default();
+        list.push(Shape { label, pts: min_area_rect(&pts), poly: true, obb: true, score: None });
+        self.selected = Some(list.len() - 1);
+        self.clear_smart();
+    }
+
+    /// Box -> rotated box, polygon -> its smallest rotated rectangle, rotated box -> plain box.
+    fn convert_selected(&mut self) {
+        let Some(s) = self.selected else { return };
+        self.push_undo();
+        let cur = self.cur;
+        if let Some(sh) = self.shapes.get_mut(&cur).and_then(|l| l.get_mut(s)) {
+            if sh.obb {
+                sh.pts = rect_pts(sh.bbox());
+                sh.obb = false;
+                sh.poly = false;
+            } else {
+                sh.pts = min_area_rect(&sh.pts);
+                sh.obb = true;
+                sh.poly = true;
+            }
+        }
     }
 
     /// Close the polygon being drawn and add it as a shape of the active class.
@@ -799,7 +950,7 @@ impl App {
         let label = self.classes[self.active.min(self.classes.len() - 1)].clone();
         let pts = std::mem::take(&mut self.poly_pts);
         let list = self.shapes.entry(self.cur).or_default();
-        list.push(Shape { label, pts, poly: true, score: None });
+        list.push(Shape { label, pts, poly: true, obb: false, score: None });
         self.selected = Some(list.len() - 1);
     }
 
@@ -881,6 +1032,8 @@ impl eframe::App for App {
         let mut class_key: Option<usize> = None;
         let mut zoom_key = 0i32;
         let mut enter = false;
+        let mut key_r = false;
+        let mut key_o = false;
         ctx.input(|i| {
             if !typing {
                 if i.key_pressed(Key::ArrowRight) || i.key_pressed(Key::D) {
@@ -902,6 +1055,8 @@ impl eframe::App for App {
                 if i.key_pressed(Key::S) && !i.modifiers.command {
                     tool_key = Some(Tool::Smart);
                 }
+                key_r = i.key_pressed(Key::R);
+                key_o = i.key_pressed(Key::O);
                 if i.key_pressed(Key::B) {
                     tool_key = Some(Tool::Box);
                 }
@@ -927,6 +1082,16 @@ impl eframe::App for App {
             let n = self.images.len() as i32;
             let next = (self.cur as i32 + nav).rem_euclid(n) as usize;
             self.goto(ctx, next);
+        }
+        if key_r {
+            if self.tool == Tool::Smart && self.sam_preview.is_some() {
+                self.accept_smart_obb();
+            } else {
+                tool_key = Some(Tool::Obb);
+            }
+        }
+        if key_o {
+            self.convert_selected();
         }
         if let Some(t) = tool_key {
             self.tool = t;
@@ -1101,6 +1266,9 @@ impl eframe::App for App {
             }
             if tool_button(ui, Icon::Box, self.tool == Tool::Box, "Draw box (B)").clicked() {
                 self.tool = Tool::Box;
+            }
+            if tool_button(ui, Icon::Obb, self.tool == Tool::Obb, "Draw rotated box (R), rotate with the round handle, O converts the selection").clicked() {
+                self.tool = Tool::Obb;
             }
             if tool_button(ui, Icon::Polygon, self.tool == Tool::Polygon, "Draw polygon (P)").clicked() {
                 self.tool = Tool::Polygon;
@@ -1306,13 +1474,27 @@ impl eframe::App for App {
                 if let Some(sp) = ui.input(|i| i.pointer.press_origin()).or(resp.interact_pointer_pos()) {
                     let p = img_of(sp);
                     match self.tool {
-                        Tool::Box | Tool::Smart => self.drag = Drag::Draw(p),
+                        Tool::Box | Tool::Obb | Tool::Smart => self.drag = Drag::Draw(p),
                         Tool::Pan | Tool::Polygon => self.drag = Drag::Pan,
                         Tool::Select => {
                             let mut mode = Drag::None;
                             if let Some(si) = self.selected {
                                 if let Some(sh) = self.shapes.get(&self.cur).and_then(|l| l.get(si)) {
-                                    if sh.poly {
+                                    if sh.obb && sh.pts.len() == 4 {
+                                        let (m, out) = obb_top(&sh.pts);
+                                        let handle = to_screen(m) + out * 26.0;
+                                        if (handle - sp).length() < 12.0 {
+                                            let c = centroid(&sh.pts);
+                                            mode = Drag::Rotate(c, (p.y - c.y).atan2(p.x - c.x));
+                                        } else {
+                                            for (k, c) in sh.pts.iter().enumerate() {
+                                                if (to_screen(*c) - sp).length() < 10.0 {
+                                                    mode = Drag::ResizeObb(k);
+                                                    break;
+                                                }
+                                            }
+                                        }
+                                    } else if sh.poly {
                                         for (k, c) in sh.pts.iter().enumerate() {
                                             if (to_screen(*c) - sp).length() < 10.0 {
                                                 mode = Drag::Vertex(k);
@@ -1367,6 +1549,41 @@ impl eframe::App for App {
                             }
                         }
                     }
+                    Drag::Rotate(c, last) => {
+                        if let (Some(sp), Some(si)) = (pointer, self.selected) {
+                            let p = img_of(sp);
+                            let ang = (p.y - c.y).atan2(p.x - c.x);
+                            let cur = self.cur;
+                            if let Some(sh) = self.shapes.get_mut(&cur).and_then(|l| l.get_mut(si)) {
+                                for pt in sh.pts.iter_mut() {
+                                    *pt = rotate_about(*pt, c, ang - last);
+                                }
+                            }
+                            self.drag = Drag::Rotate(c, ang);
+                        }
+                    }
+                    Drag::ResizeObb(k) => {
+                        if let (Some(sp), Some(si)) = (pointer, self.selected) {
+                            let p = img_of(sp);
+                            let cur = self.cur;
+                            if let Some(sh) = self.shapes.get_mut(&cur).and_then(|l| l.get_mut(si)) {
+                                if sh.pts.len() == 4 {
+                                    let (e1, e2) = (sh.pts[1] - sh.pts[0], sh.pts[3] - sh.pts[0]);
+                                    if e1.length() > 1e-3 && e2.length() > 1e-3 {
+                                        let (u, v) = (e1 / e1.length(), e2 / e2.length());
+                                        let a = sh.pts[(k + 2) % 4];
+                                        let dot = |q: Pos2, w: Vec2| q.x * w.x + q.y * w.y;
+                                        let (au, av, pu, pv) = (dot(a, u), dot(a, v), dot(p, u), dot(p, v));
+                                        let (u0, u1, v0, v1) = (au.min(pu), au.max(pu), av.min(pv), av.max(pv));
+                                        if u1 - u0 > 2.0 && v1 - v0 > 2.0 {
+                                            let at = |uc: f32, vc: f32| Pos2::new(u.x * uc + v.x * vc, u.y * uc + v.y * vc);
+                                            sh.pts = vec![at(u0, v0), at(u1, v0), at(u1, v1), at(u0, v1)];
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                     Drag::Vertex(k) => {
                         if let (Some(sp), Some(si)) = (pointer, self.selected) {
                             let p = img_of(sp);
@@ -1407,7 +1624,8 @@ impl eframe::App for App {
                             self.push_undo();
                             let label = self.classes[self.active.min(self.classes.len() - 1)].clone();
                             let list = self.shapes.entry(self.cur).or_default();
-                            list.push(Shape { label, pts: rect_pts(r), poly: false, score: None });
+                            let rotated = self.tool == Tool::Obb;
+                            list.push(Shape { label, pts: rect_pts(r), poly: rotated, obb: rotated, score: None });
                             self.selected = Some(list.len() - 1);
                         }
                     }
@@ -1446,7 +1664,9 @@ impl eframe::App for App {
             // cursor
             if resp.hovered() {
                 let icon = match (self.tool, self.drag) {
-                    (Tool::Box | Tool::Polygon | Tool::Smart, _) => CursorIcon::Crosshair,
+                    (Tool::Box | Tool::Obb | Tool::Polygon | Tool::Smart, _) => CursorIcon::Crosshair,
+                    (_, Drag::Rotate(..)) => CursorIcon::Grabbing,
+                    (_, Drag::ResizeObb(_)) => CursorIcon::ResizeNwSe,
                     (Tool::Pan, Drag::Pan) | (_, Drag::Pan) => CursorIcon::Grabbing,
                     (Tool::Pan, _) => CursorIcon::Grab,
                     (_, Drag::Move(_)) => CursorIcon::Move,
@@ -1490,6 +1710,13 @@ impl eframe::App for App {
                         for c in handles {
                             painter.rect_filled(Rect::from_center_size(c, Vec2::splat(size)), 2.0, Color32::WHITE);
                             painter.rect_stroke(Rect::from_center_size(c, Vec2::splat(size)), 2.0, Stroke::new(1.5, col));
+                        }
+                        if s.obb && s.pts.len() == 4 {
+                            let (m, out) = obb_top(&s.pts);
+                            let (from, to) = (to_screen(m), to_screen(m) + out * 26.0);
+                            painter.line_segment([from, to], Stroke::new(1.5, col));
+                            painter.circle_filled(to, 6.5, Color32::WHITE);
+                            painter.circle_stroke(to, 6.5, Stroke::new(2.0, col));
                         }
                     }
                 }
@@ -1545,8 +1772,9 @@ impl eframe::App for App {
             // tool hint
             let hint = match self.tool {
                 Tool::Box => Some("Drag to draw a box"),
+                Tool::Obb => Some("Drag to draw a box, then turn it with the round handle (V to select it)"),
                 Tool::Smart => Some(if self.samc.as_ref().map(|s| s.encoded_for == Some(self.cur)).unwrap_or(false) {
-                    if self.sam_preview.is_some() { "Enter keeps the mask, right-click excludes a spot, Esc starts over" } else { "Click an object, or drag a box around it" }
+                    if self.sam_preview.is_some() { "Enter keeps the mask, R keeps a rotated box, right-click excludes a spot, Esc starts over" } else { "Click an object, or drag a box around it" }
                 } else {
                     "Loading the segmentation model..."
                 }),
