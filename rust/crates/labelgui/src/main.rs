@@ -960,7 +960,7 @@ impl eframe::App for App {
                 self.pan += resp.drag_delta();
             }
             if resp.drag_started_by(PointerButton::Primary) {
-                if let Some(sp) = resp.interact_pointer_pos() {
+                if let Some(sp) = ui.input(|i| i.pointer.press_origin()).or(resp.interact_pointer_pos()) {
                     let p = img_of(sp);
                     match self.tool {
                         Tool::Box => self.drag = Drag::Draw(p),
