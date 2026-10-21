@@ -1901,7 +1901,7 @@ impl eframe::App for App {
                     painter.galley(chip.min + Vec2::new(5.0, 2.0), galley, Color32::BLACK);
                     if sel && s.kps.is_empty() {
                         let handles: Vec<Pos2> = if s.poly { s.pts.iter().map(|p| to_screen(*p)).collect() } else { vec![b.left_top(), b.right_top(), b.right_bottom(), b.left_bottom()] };
-                        let size = if s.poly { 7.0 } else { 9.0 };
+                        let size = if s.poly && s.pts.len() > 24 { 4.0 } else if s.poly { 7.0 } else { 9.0 };
                         for c in handles {
                             painter.rect_filled(Rect::from_center_size(c, Vec2::splat(size)), 2.0, Color32::WHITE);
                             painter.rect_stroke(Rect::from_center_size(c, Vec2::splat(size)), 2.0, Stroke::new(1.5, col));
