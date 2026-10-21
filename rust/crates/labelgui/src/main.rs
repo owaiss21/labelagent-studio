@@ -2,7 +2,7 @@
 //! run the agent from one sentence, save YOLO + JSON.
 use eframe::egui::{self, Align, Align2, Color32, CursorIcon, FontId, Key, Layout, PointerButton, Pos2, Rect, RichText, Rounding, Sense, Stroke, TextStyle, TextureHandle, Vec2};
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{channel, Receiver};
@@ -70,6 +70,7 @@ enum Icon {
     Select,
     Box,
     Polygon,
+    Smart,
     Pan,
     Fit,
     ZoomIn,
@@ -102,6 +103,14 @@ fn tool_button(ui: &mut egui::Ui, icon: Icon, selected: bool, tip: &str) -> egui
                 p.circle_filled(q, 2.4, col);
             }
         }
+        Icon::Smart => {
+            p.line_segment([at(-9.0, 9.0), at(3.0, -3.0)], Stroke::new(2.6, col));
+            for (dx, dy) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
+                p.line_segment([at(7.0, -7.0), at(7.0 + dx * 5.0, -7.0 + dy * 5.0)], st);
+            }
+            p.circle_filled(at(-2.0, -9.0), 1.7, col);
+            p.circle_filled(at(10.0, 3.0), 1.7, col);
+        }
         Icon::Pan => {
             for (dx, dy) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
                 let tip = at(dx * 10.0, dy * 10.0);
@@ -132,6 +141,30 @@ fn tool_button(ui: &mut egui::Ui, icon: Icon, selected: bool, tip: &str) -> egui
 enum AgentMsg {
     Line(String),
     Done(Result<PathBuf, String>),
+}
+
+enum SamMsg {
+    Ready,
+    Encoded,
+    Mask(Vec<Pos2>),
+    Error(String),
+}
+
+/// The segmentation model runs in a `labelcli sam-serve` child process, talked to over pipes.
+struct Sam {
+    child: std::process::Child,
+    stdin: std::process::ChildStdin,
+    rx: Receiver<SamMsg>,
+    size: usize,
+    ready: bool,
+    encoded_for: Option<usize>,
+}
+
+impl Drop for Sam {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
 }
 
 #[derive(Clone)]
@@ -234,6 +267,7 @@ enum Tool {
     Select,
     Box,
     Polygon,
+    Smart,
     Pan,
 }
 
@@ -274,6 +308,11 @@ struct App {
     selected: Option<usize>,
     hover_shape: Option<usize>,
     poly_pts: Vec<Pos2>,
+    samc: Option<Sam>,
+    sam_encoding: Option<usize>,
+    sam_box: Option<[f32; 4]>,
+    sam_points: Vec<([f32; 2], bool)>,
+    sam_preview: Option<Vec<Pos2>>,
     drag: Drag,
     zoom: f32,
     pan: Vec2,
@@ -311,6 +350,11 @@ impl App {
             selected: None,
             hover_shape: None,
             poly_pts: vec![],
+            samc: None,
+            sam_encoding: None,
+            sam_box: None,
+            sam_points: vec![],
+            sam_preview: None,
             drag: Drag::None,
             zoom: 1.0,
             pan: Vec2::ZERO,
@@ -355,7 +399,9 @@ impl App {
         self.selected = None;
         self.drag = Drag::None;
         self.scroll_strip = true;
+        self.clear_smart();
         self.fit();
+        self.sam_encode();
         let Some(path) = self.images.get(self.cur) else { return };
         match image::open(path) {
             Ok(img) => {
@@ -641,6 +687,105 @@ impl App {
         }
     }
 
+    /// Start (or restart for another model size) the segmentation process.
+    fn ensure_sam(&mut self, ctx: &egui::Context) {
+        let want = if self.sam == 0 { 1 } else { self.sam };
+        if self.samc.as_ref().map(|s| s.size == want).unwrap_or(false) {
+            return;
+        }
+        self.samc = None;
+        self.sam_encoding = None;
+        let home = PathBuf::from(self.home_text.trim());
+        let dir = home.join("work/sam2models");
+        let enc = dir.join(format!("sam2.1_hiera_{}.encoder.onnx", SAM_SIZES[want]));
+        let dec = dir.join(format!("sam2.1_hiera_{}.decoder.onnx", SAM_SIZES[want]));
+        let mut cmd = Command::new(home.join("rust/target/release/labelcli"));
+        cmd.arg("sam-serve").arg(enc).arg(dec).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+        if self.cuda {
+            let capi = home.join("ortgpu13/onnxruntime/capi");
+            let ld = format!("{}:{}:{}", home.join("ortgpu13/nvidia/cu13/lib").display(), home.join("ortgpu13/nvidia/cudnn/lib").display(), capi.display());
+            cmd.env("ORT_DYLIB_PATH", capi.join("libonnxruntime.so.1.31.0")).env("LD_LIBRARY_PATH", ld).env("LABEL_EP", "cuda");
+        }
+        let mut child = match cmd.spawn() {
+            Ok(c) => c,
+            Err(e) => {
+                self.status = format!("Cannot start the segmentation model: {e}");
+                return;
+            }
+        };
+        let (Some(stdin), Some(out)) = (child.stdin.take(), child.stdout.take()) else { return };
+        let (tx, rx) = channel();
+        let ctx2 = ctx.clone();
+        std::thread::spawn(move || {
+            for line in BufReader::new(out).lines().map_while(Result::ok) {
+                let v: serde_json::Value = serde_json::from_str(&line).unwrap_or(serde_json::Value::Null);
+                let msg = if v["ready"].as_bool() == Some(true) {
+                    SamMsg::Ready
+                } else if v["encoded"].as_bool() == Some(true) {
+                    SamMsg::Encoded
+                } else if let Some(p) = v["polygon"].as_array() {
+                    SamMsg::Mask(p.iter().filter_map(|q| Some(Pos2::new(q[0].as_f64()? as f32, q[1].as_f64()? as f32))).collect())
+                } else {
+                    SamMsg::Error(v["error"].as_str().unwrap_or("error").to_string())
+                };
+                let _ = tx.send(msg);
+                ctx2.request_repaint();
+            }
+        });
+        self.samc = Some(Sam { child, stdin, rx, size: want, ready: false, encoded_for: None });
+        self.status = "Loading the segmentation model...".into();
+    }
+
+    fn sam_send(&mut self, v: serde_json::Value) {
+        if let Some(s) = &mut self.samc {
+            let _ = writeln!(s.stdin, "{v}");
+            let _ = s.stdin.flush();
+        }
+    }
+
+    fn sam_encode(&mut self) {
+        if !self.samc.as_ref().map(|s| s.ready).unwrap_or(false) {
+            return;
+        }
+        let Some(path) = self.images.get(self.cur).cloned() else { return };
+        self.sam_encoding = Some(self.cur);
+        if let Some(s) = &mut self.samc {
+            s.encoded_for = None;
+        }
+        self.sam_send(serde_json::json!({"cmd": "encode", "image": path.display().to_string()}));
+        self.status = "Preparing this image...".into();
+    }
+
+    fn sam_decode(&mut self) {
+        let encoded = self.samc.as_ref().map(|s| s.encoded_for == Some(self.cur)).unwrap_or(false);
+        if !encoded || (self.sam_box.is_none() && self.sam_points.is_empty()) {
+            return;
+        }
+        let pts: Vec<serde_json::Value> = self.sam_points.iter().map(|(p, pos)| serde_json::json!([p[0], p[1], if *pos { 1 } else { 0 }])).collect();
+        self.sam_send(serde_json::json!({"cmd": "decode", "box": self.sam_box, "points": pts}));
+    }
+
+    fn clear_smart(&mut self) {
+        self.sam_box = None;
+        self.sam_points.clear();
+        self.sam_preview = None;
+    }
+
+    /// Keep the current segmentation preview as a polygon of the active class.
+    fn accept_smart(&mut self) {
+        let Some(pts) = self.sam_preview.take() else { return };
+        if self.classes.is_empty() {
+            self.classes.push("object".to_string());
+            self.active = 0;
+        }
+        self.push_undo();
+        let label = self.classes[self.active.min(self.classes.len() - 1)].clone();
+        let list = self.shapes.entry(self.cur).or_default();
+        list.push(Shape { label, pts, poly: true, score: None });
+        self.selected = Some(list.len() - 1);
+        self.clear_smart();
+    }
+
     /// Close the polygon being drawn and add it as a shape of the active class.
     fn finish_polygon(&mut self) {
         if self.poly_pts.len() < 3 {
@@ -754,6 +899,9 @@ impl eframe::App for App {
                 if i.key_pressed(Key::P) {
                     tool_key = Some(Tool::Polygon);
                 }
+                if i.key_pressed(Key::S) && !i.modifiers.command {
+                    tool_key = Some(Tool::Smart);
+                }
                 if i.key_pressed(Key::B) {
                     tool_key = Some(Tool::Box);
                 }
@@ -786,6 +934,41 @@ impl eframe::App for App {
         if self.tool != Tool::Polygon {
             self.poly_pts.clear();
         }
+        if self.tool != Tool::Smart {
+            self.clear_smart();
+        } else {
+            self.ensure_sam(ctx);
+            let waiting = self.samc.as_ref().map(|s| s.ready && s.encoded_for != Some(self.cur)).unwrap_or(false) && self.sam_encoding != Some(self.cur);
+            if waiting {
+                self.sam_encode();
+            }
+        }
+        let mut sam_msgs = vec![];
+        if let Some(s) = &self.samc {
+            while let Ok(m) = s.rx.try_recv() {
+                sam_msgs.push(m);
+            }
+        }
+        for m in sam_msgs {
+            match m {
+                SamMsg::Ready => {
+                    if let Some(s) = &mut self.samc {
+                        s.ready = true;
+                    }
+                    self.sam_encode();
+                }
+                SamMsg::Encoded => {
+                    let idx = self.sam_encoding;
+                    if let Some(s) = &mut self.samc {
+                        s.encoded_for = idx;
+                    }
+                    self.status = "Click an object or drag a box".into();
+                    self.sam_decode();
+                }
+                SamMsg::Mask(p) => self.sam_preview = if p.len() >= 3 { Some(p) } else { None },
+                SamMsg::Error(e) => self.status = format!("Segmentation: {e}"),
+            }
+        }
         if let Some(k) = class_key {
             self.set_active_class(k);
         }
@@ -795,9 +978,13 @@ impl eframe::App for App {
         if esc {
             self.selected = None;
             self.poly_pts.clear();
+            self.clear_smart();
         }
         if enter && self.tool == Tool::Polygon {
             self.finish_polygon();
+        }
+        if enter && self.tool == Tool::Smart {
+            self.accept_smart();
         }
         if undo {
             if let Some((i, list)) = self.undo.pop() {
@@ -809,7 +996,13 @@ impl eframe::App for App {
             self.save();
         }
         if del {
-            if self.poly_pts.is_empty() {
+            if self.tool == Tool::Smart && (self.sam_box.is_some() || !self.sam_points.is_empty()) {
+                if self.sam_points.pop().is_none() {
+                    self.sam_box = None;
+                }
+                self.sam_preview = None;
+                self.sam_decode();
+            } else if self.poly_pts.is_empty() {
                 self.delete_selected();
             } else {
                 self.poly_pts.pop();
@@ -911,6 +1104,9 @@ impl eframe::App for App {
             }
             if tool_button(ui, Icon::Polygon, self.tool == Tool::Polygon, "Draw polygon (P)").clicked() {
                 self.tool = Tool::Polygon;
+            }
+            if tool_button(ui, Icon::Smart, self.tool == Tool::Smart, "Smart select with the segmentation model (S)").clicked() {
+                self.tool = Tool::Smart;
             }
             if tool_button(ui, Icon::Pan, self.tool == Tool::Pan, "Pan (H)").clicked() {
                 self.tool = Tool::Pan;
@@ -1110,7 +1306,7 @@ impl eframe::App for App {
                 if let Some(sp) = ui.input(|i| i.pointer.press_origin()).or(resp.interact_pointer_pos()) {
                     let p = img_of(sp);
                     match self.tool {
-                        Tool::Box => self.drag = Drag::Draw(p),
+                        Tool::Box | Tool::Smart => self.drag = Drag::Draw(p),
                         Tool::Pan | Tool::Polygon => self.drag = Drag::Pan,
                         Tool::Select => {
                             let mut mode = Drag::None;
@@ -1198,7 +1394,12 @@ impl eframe::App for App {
                 if let Drag::Draw(a) = self.drag {
                     if let Some(sp) = pointer {
                         let r = Rect::from_two_pos(a, img_of(sp)).intersect(bounds);
-                        if r.width() >= 3.0 && r.height() >= 3.0 {
+                        if self.tool == Tool::Smart {
+                            if r.width() >= 4.0 && r.height() >= 4.0 {
+                                self.sam_box = Some([r.min.x, r.min.y, r.max.x, r.max.y]);
+                                self.sam_decode();
+                            }
+                        } else if r.width() >= 3.0 && r.height() >= 3.0 {
                             if self.classes.is_empty() {
                                 self.classes.push("object".to_string());
                                 self.active = 0;
@@ -1212,6 +1413,15 @@ impl eframe::App for App {
                     }
                 }
                 self.drag = Drag::None;
+            }
+            if self.tool == Tool::Smart && (resp.clicked_by(PointerButton::Primary) || resp.clicked_by(PointerButton::Secondary)) {
+                if let Some(sp) = resp.interact_pointer_pos() {
+                    let p = img_of(sp);
+                    if bounds.contains(p) {
+                        self.sam_points.push(([p.x, p.y], resp.clicked_by(PointerButton::Primary)));
+                        self.sam_decode();
+                    }
+                }
             }
             if self.tool == Tool::Polygon && resp.clicked_by(PointerButton::Primary) {
                 if let Some(sp) = resp.interact_pointer_pos() {
@@ -1236,7 +1446,7 @@ impl eframe::App for App {
             // cursor
             if resp.hovered() {
                 let icon = match (self.tool, self.drag) {
-                    (Tool::Box | Tool::Polygon, _) => CursorIcon::Crosshair,
+                    (Tool::Box | Tool::Polygon | Tool::Smart, _) => CursorIcon::Crosshair,
                     (Tool::Pan, Drag::Pan) | (_, Drag::Pan) => CursorIcon::Grabbing,
                     (Tool::Pan, _) => CursorIcon::Grab,
                     (_, Drag::Move(_)) => CursorIcon::Move,
@@ -1297,6 +1507,24 @@ impl eframe::App for App {
                 painter.rect_filled(r, 2.0, col.gamma_multiply(0.18));
                 painter.rect_stroke(r, 2.0, Stroke::new(2.0, col));
             }
+            if self.tool == Tool::Smart {
+                let col = self.classes.get(self.active).map(|c| class_color(&self.classes, c)).unwrap_or(ACCENT);
+                if let Some(poly) = &self.sam_preview {
+                    let pts: Vec<Pos2> = poly.iter().map(|p| to_screen(*p)).collect();
+                    fill_polygon(&painter, &pts, col.gamma_multiply(0.38));
+                    painter.add(egui::Shape::closed_line(pts, Stroke::new(2.0, col)));
+                }
+                if let Some(b) = self.sam_box {
+                    let r = Rect::from_min_max(to_screen(Pos2::new(b[0], b[1])), to_screen(Pos2::new(b[2], b[3])));
+                    painter.rect_stroke(r, 2.0, Stroke::new(1.5, Color32::WHITE));
+                }
+                for (p, positive) in &self.sam_points {
+                    let q = to_screen(Pos2::new(p[0], p[1]));
+                    let c = if *positive { Color32::from_rgb(52, 211, 130) } else { Color32::from_rgb(255, 99, 110) };
+                    painter.circle_filled(q, 6.0, c);
+                    painter.circle_stroke(q, 6.0, Stroke::new(1.5, Color32::WHITE));
+                }
+            }
             if self.tool == Tool::Polygon {
                 let col = self.classes.get(self.active).map(|c| class_color(&self.classes, c)).unwrap_or(ACCENT);
                 let pts: Vec<Pos2> = self.poly_pts.iter().map(|p| to_screen(*p)).collect();
@@ -1317,6 +1545,11 @@ impl eframe::App for App {
             // tool hint
             let hint = match self.tool {
                 Tool::Box => Some("Drag to draw a box"),
+                Tool::Smart => Some(if self.samc.as_ref().map(|s| s.encoded_for == Some(self.cur)).unwrap_or(false) {
+                    if self.sam_preview.is_some() { "Enter keeps the mask, right-click excludes a spot, Esc starts over" } else { "Click an object, or drag a box around it" }
+                } else {
+                    "Loading the segmentation model..."
+                }),
                 Tool::Polygon => Some(if self.poly_pts.len() >= 3 { "Click the first point or press Enter to close, Backspace removes a point" } else { "Click to add points" }),
                 _ => None,
             };
