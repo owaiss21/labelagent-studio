@@ -5,6 +5,8 @@ A lightweight desktop labelling tool and an agent that does the whole labelling 
 1. **Label Studio** (`rust/`, Rust): browse a folder of images, draw boxes, polygons, rotated boxes and pose keypoints, click an object to segment it with SAM 2, auto-label a whole folder from a text phrase (open-vocabulary detection), pick the model size and CPU or GPU, and save YOLO (detect, seg, OBB, pose), DOTA and COCO. It was rebuilt from observing the behaviour of an existing open-source labeller (X-AnyLabeling 4.1.3) from the outside: see [rea/findings](rea/findings/) for what was measured and how closely the Rust build matches.
 2. **LabelAgent** (`agent/`, Python): give it a folder of raw images and a sentence. It plans the classes, detects, has a vision-language model check every box, exports a YOLO dataset, trains a small detector and writes a report.
 
+**How the Rust app was built.** I don't write Rust. The Rust build was made with REA, a reverse-engineering MCP server: it ran X-AnyLabeling as a black box, recorded how it behaves (screens, model inputs and outputs, export files) and rebuilt that behaviour in Rust. Everything it measured is in [rea/](rea/), so you can check how close the rebuild gets.
+
 Demo: [demo/video/labelstudio-demo.mp4](demo/video/labelstudio-demo.mp4) (142 s: auto-label 200 images, smart select, keypoints, rotated boxes and polygons, then the agent end to end).
 
 ## Numbers
